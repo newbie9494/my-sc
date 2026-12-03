@@ -16,13 +16,13 @@ end)
 local Config = {
     AutoFarm = false,
     CooldownSec = 35,
+    PreInteractDelay = 0.5,
     Selected = {
         BatuBesar = false, BatuSedang = false, BatuKecil = false,
         PohonBesar = false, PohonSedang = false, PohonKecil = false
     }
 }
 
--- Tabel pengunci berbasis Instance DAN titik koordinat awal
 local LockedInstances = {}
 local LockedSpots = {}
 local InitialPosMap = {}
@@ -79,7 +79,6 @@ local function getObjCurrentPos(obj)
     return nil
 end
 
--- Mencari ProximityPrompt terdekat baik di dalam objek maupun radius 12 studs
 local function findNearbyPrompt(obj, pos)
     local p = obj:FindFirstChildWhichIsA("ProximityPrompt", true)
     if p then return p end
@@ -98,7 +97,6 @@ local function findNearbyPrompt(obj, pos)
     return closestPrompt
 end
 
--- Kunci objek & titik spawner agar tidak pernah didatangi ulang saat kosong
 local function lockTarget(obj, startPos)
     local exp = tick() + Config.CooldownSec
     if obj then
@@ -131,7 +129,6 @@ local function isLocked(obj, pos)
     return false
 end
 
--- Cek apakah objek masih benar-benar ada, tidak disembunyikan, dan aktif
 local function isTargetAvailable(obj, expectedPos)
     if not obj or not obj.Parent then return false end
 
@@ -156,7 +153,8 @@ local function isTargetAvailable(obj, expectedPos)
     return false
 end
 
-local function safeTeleport(char, root, hum, desiredPos)
+-- Teleport tegak lurus di samping target dan menghadap ke arah target
+local function safeTeleport(char, root, hum, desiredPos, lookAtPos)
     hum.PlatformStand = false
     hum.Sit = false
     hum.AutoRotate = true
@@ -167,49 +165,64 @@ local function safeTeleport(char, root, hum, desiredPos)
     rayParams.FilterDescendantsInstances = {char}
     rayParams.FilterType = Enum.RaycastFilterType.Exclude
 
-    local origin = desiredPos + Vector3.new(0, 6, 0)
-    local hit = Workspace:Raycast(origin, Vector3.new(0, -14, 0), rayParams)
+    local origin = desiredPos + Vector3.new(0, 8, 0)
+    local hit = Workspace:Raycast(origin, Vector3.new(0, -18, 0), rayParams)
     local finalPos = desiredPos
     if hit then
-        finalPos = Vector3.new(desiredPos.X, hit.Position.Y + 3.2, desiredPos.Z)
+        finalPos = Vector3.new(desiredPos.X, hit.Position.Y + 3.0, desiredPos.Z)
     end
 
-    local look = root.CFrame.LookVector
-    local flatLook = Vector3.new(look.X, 0, look.Z)
-    if flatLook.Magnitude < 0.01 then
-        flatLook = Vector3.new(0, 0, -1)
+    local flatTarget = Vector3.new(lookAtPos.X, finalPos.Y, lookAtPos.Z)
+    if (flatTarget - finalPos).Magnitude < 0.01 then
+        flatTarget = finalPos + Vector3.new(0, 0, -1)
     end
 
-    root.CFrame = CFrame.lookAt(finalPos, finalPos + flatLook.Unit)
+    root.CFrame = CFrame.lookAt(finalPos, flatTarget)
     task.wait(0.05)
     root.AssemblyLinearVelocity = Vector3.zero
     root.AssemblyAngularVelocity = Vector3.zero
     hum:ChangeState(Enum.HumanoidStateType.GettingUp)
 end
 
-local function getTpPosition(obj, isBatu)
+-- Hitung titik samping: BatuBesar = 4 studs, lainnya (BatuSedang/Kecil & semua Pohon) = 2 studs
+local function getTpPosition(obj, rootPos)
     local pos = getObjCurrentPos(obj)
-    if not pos then return nil end
+    if not pos then return nil, nil end
 
-    if isBatu then
-        if obj:IsA("Model") then
-            local ok, cf, sz = pcall(function() return obj:GetBoundingBox() end)
-            if ok and cf and sz then
-                return Vector3.new(cf.Position.X, cf.Position.Y + (sz.Y / 2) + 4, cf.Position.Z)
-            end
+    local prompt = findNearbyPrompt(obj, pos)
+    local anchor = (prompt and prompt.Parent and prompt.Parent:IsA("BasePart"))
+        and prompt.Parent or nil
+    local centerPos = anchor and anchor.Position or pos
+
+    -- Tentukan jarak samping sesuai jenis target
+    local sideOffset = (obj.Name == "BatuBesar") and 4 or 2
+
+    -- Hitung radius tepi objek agar offset 4 / 2 studs tepat berada di samping luar objek
+    local edgeRadius = 0
+    if obj:IsA("Model") then
+        local ok, _, sz = pcall(function() return obj:GetBoundingBox() end)
+        if ok and sz then
+            edgeRadius = math.max(sz.X, sz.Z) / 2
         end
-        local p = obj:IsA("BasePart") and obj or obj:FindFirstChildWhichIsA("BasePart", true)
-        if p then
-            return Vector3.new(p.Position.X, p.Position.Y + (p.Size.Y / 2) + 4, p.Position.Z)
-        end
-    else
-        local prompt = findNearbyPrompt(obj, pos)
-        local anchor = (prompt and prompt.Parent and prompt.Parent:IsA("BasePart"))
-            and prompt.Parent or nil
-        local basePos = anchor and anchor.Position or pos
-        return basePos + Vector3.new(3, 1.5, 0)
+    elseif obj:IsA("BasePart") then
+        edgeRadius = math.max(obj.Size.X, obj.Size.Z) / 2
     end
-    return nil
+
+    -- Arahkan titik teleport dari sisi terdekat avatar agar tidak menembus objek
+    local dir = Vector3.new(rootPos.X - centerPos.X, 0, rootPos.Z - centerPos.Z)
+    if dir.Magnitude < 0.05 then
+        dir = Vector3.new(1, 0, 0)
+    else
+        dir = dir.Unit
+    end
+
+    local totalDist = edgeRadius + sideOffset
+    local tpPos = Vector3.new(
+        centerPos.X + (dir.X * totalDist),
+        centerPos.Y + 1.5,
+        centerPos.Z + (dir.Z * totalDist)
+    )
+    return tpPos, centerPos
 end
 
 local function getNearest()
@@ -244,7 +257,6 @@ local function getNearest()
     end
     return best, bestPos
 end
--- Eksekusi interaksi penuh (Prompt Hold + Tombol E + Ayun Alat)
 local function triggerFarmAction(target, targetPos, tool)
     local prompt = findNearbyPrompt(target, targetPos)
     local holdDur = (prompt and prompt.HoldDuration and prompt.HoldDuration > 0)
@@ -268,7 +280,6 @@ local function triggerFarmAction(target, targetPos, tool)
         end
     end
 
-    -- Ayunkan tool sekali jika game memakai sistem hit/click
     if tool and tool.Parent then
         pcall(function() tool:Activate() end)
     end
@@ -420,21 +431,24 @@ task.spawn(function()
                 return
             end
 
-            local tpPos = getTpPosition(target, isBatu)
-            if not tpPos then
+            local tpPos, centerPos = getTpPosition(target, root.Position)
+            if not tpPos or not centerPos then
                 lockTarget(target, refPos)
                 return
             end
 
             Status.Text = "Status: Teleport ke " .. target.Name
-            safeTeleport(char, root, hum, tpPos)
-            task.wait(0.3)
+            safeTeleport(char, root, hum, tpPos, centerPos)
 
+            -- Pastikan alat terbaik terpasang dan beri jeda 0.5 detik sebelum tekan E
             tool = equipBest(isBatu)
             if not tool then return end
 
+            Status.Text = "Status: Jeda 0.5s..."
+            task.wait(Config.PreInteractDelay)
+
             Status.Text = "Status: Farming " .. target.Name
-            triggerFarmAction(target, refPos, tool)
+            triggerFarmAction(target, centerPos, tool)
 
             local t0 = tick()
             while Config.AutoFarm and isTargetAvailable(target, refPos) do
@@ -442,7 +456,6 @@ task.spawn(function()
                 task.wait(0.25)
             end
 
-            -- Kunci permanen 35 detik setelah selesai/timeout agar pindah ke target lain
             lockTarget(target, refPos)
 
             if Config.AutoFarm then
