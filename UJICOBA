@@ -2,11 +2,13 @@ local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
 local VIM = game:GetService("VirtualInputManager")
 local CoreGui = game:GetService("CoreGui")
-local LocalPlayer = Players.LocalPlayer
+local LP = Players.LocalPlayer
 
 pcall(function()
-    local old = CoreGui:FindFirstChild("AlitHub_Farm") or LocalPlayer.PlayerGui:FindFirstChild("AlitHub_Farm")
-    if old then old:Destroy() end
+    local g1 = CoreGui:FindFirstChild("AlitHub_Farm")
+    local g2 = LP.PlayerGui:FindFirstChild("AlitHub_Farm")
+    if g1 then g1:Destroy() end
+    if g2 then g2:Destroy() end
 end)
 
 local Config = {
@@ -17,20 +19,24 @@ local Config = {
     }
 }
 
+local Cooldown = {}
 local Pickaxes = {"BeliungArwah", "BeliungBesi", "BeliungKayu"}
 local Axes = {"KapakArwah", "KapakBesi", "KapakKayu"}
-local TargetList = {"BatuBesar", "BatuSedang", "BatuKecil", "PohonBesar", "PohonSedang", "PohonKecil"}
+local Targets = {
+    "BatuBesar", "BatuSedang", "BatuKecil",
+    "PohonBesar", "PohonSedang", "PohonKecil"
+}
 
 local function getRoot()
-    local char = LocalPlayer.Character
+    local char = LP.Character
     local root = char and char:FindFirstChild("HumanoidRootPart")
     local hum = char and char:FindFirstChildOfClass("Humanoid")
     return (root and hum and hum.Health > 0) and root or nil
 end
 
-local function equipBestTool(isBatu)
-    local char = LocalPlayer.Character
-    local bp = LocalPlayer:FindFirstChild("Backpack")
+local function equipBest(isBatu)
+    local char = LP.Character
+    local bp = LP:FindFirstChild("Backpack")
     local hum = char and char:FindFirstChildOfClass("Humanoid")
     if not char or not bp or not hum then return false end
 
@@ -46,45 +52,55 @@ local function equipBestTool(isBatu)
     return false
 end
 
--- Cek apakah target benar-benar masih aktif (belum hancur / tidak sedang respawn)
-local function isTargetAvailable(obj)
+local function isVisible(obj)
     if not obj or not obj.Parent then return false end
-
-    local prompt = obj:FindFirstChildWhichIsA("ProximityPrompt", true)
-    if prompt and not prompt.Enabled then
-        return false
-    end
-
     if obj:IsA("BasePart") then
-        return obj.Transparency < 0.95
+        return obj.Transparency < 0.9
     elseif obj:IsA("Model") then
-        local hasVisiblePart = false
-        for _, desc in ipairs(obj:GetDescendants()) do
-            if desc:IsA("BasePart") and desc.Transparency < 0.95 then
-                hasVisiblePart = true
-                break
+        for _, d in ipairs(obj:GetDescendants()) do
+            if d:IsA("BasePart") and d.Transparency < 0.9 then
+                return true
             end
         end
-        return hasVisiblePart
     end
     return false
 end
 
--- Mendapatkan posisi teleport: 4 studs di atas batu, atau di samping pohon
-local function getTeleportCFrame(obj, isBatu)
+local function getPos(obj)
+    if obj:IsA("BasePart") then return obj.Position end
+    if obj:IsA("Model") then
+        if obj.PrimaryPart then return obj.PrimaryPart.Position end
+        local ok, cf = pcall(function() return obj:GetBoundingBox() end)
+        if ok and cf then return cf.Position end
+        local p = obj:FindFirstChildWhichIsA("BasePart", true)
+        if p then return p.Position end
+    end
+    return nil
+end
+
+local function getTpCF(obj, isBatu)
     if isBatu then
         if obj:IsA("Model") then
-            local cf, size = obj:GetBoundingBox()
-            local topY = cf.Position.Y + (size.Y / 2)
-            return CFrame.new(cf.Position.X, topY + 4, cf.Position.Z)
-        elseif obj:IsA("BasePart") then
-            local topY = obj.Position.Y + (obj.Size.Y / 2)
-            return CFrame.new(obj.Position.X, topY + 4, obj.Position.Z)
+            local ok, cf, sz = pcall(function()
+                return obj:GetBoundingBox()
+            end)
+            if ok and cf and sz then
+                local y = cf.Position.Y + (sz.Y / 2) + 4
+                return CFrame.new(cf.Position.X, y, cf.Position.Z)
+            end
+        end
+        local p = obj:IsA("BasePart") and obj
+            or obj:FindFirstChildWhichIsA("BasePart", true)
+        if p then
+            local y = p.Position.Y + (p.Size.Y / 2) + 4
+            return CFrame.new(p.Position.X, y, p.Position.Z)
         end
     else
-        local cf = obj:IsA("BasePart") and obj.CFrame or (obj:IsA("Model") and (obj.PrimaryPart and obj.PrimaryPart.CFrame or (obj:FindFirstChildWhichIsA("BasePart", true) and obj:FindFirstChildWhichIsA("BasePart", true).CFrame)))
-        if cf then
-            return cf * CFrame.new(0, 2, 3)
+        local p = obj:IsA("BasePart") and obj
+            or obj.PrimaryPart
+            or obj:FindFirstChildWhichIsA("BasePart", true)
+        if p then
+            return p.CFrame * CFrame.new(0, 2, 3)
         end
     end
     return nil
@@ -96,14 +112,20 @@ local function getNearest()
     if not root or not folder then return nil end
 
     local best, dist = nil, math.huge
-    for _, obj in ipairs(folder:GetChildren()) do
-        if Config.Selected[obj.Name] and isTargetAvailable(obj) then
-            local pos = obj:IsA("BasePart") and obj.Position or (obj:IsA("Model") and obj:GetBoundingBox().Position)
-            if pos then
-                local d = (root.Position - pos).Magnitude
-                if d < dist then
-                    dist = d
-                    best = obj
+    local now = tick()
+
+    for _, obj in ipairs(folder:GetDescendants()) do
+        if Config.Selected[obj.Name]
+            and (obj:IsA("Model") or obj:IsA("BasePart")) then
+            local cd = Cooldown[obj]
+            if (not cd or now > cd) and isVisible(obj) then
+                local pos = getPos(obj)
+                if pos then
+                    local d = (root.Position - pos).Magnitude
+                    if d < dist then
+                        dist = d
+                        best = obj
+                    end
                 end
             end
         end
@@ -111,12 +133,13 @@ local function getNearest()
     return best
 end
 
--- UI SETUP
 local Gui = Instance.new("ScreenGui")
 Gui.Name = "AlitHub_Farm"
 Gui.ResetOnSpawn = false
 pcall(function() Gui.Parent = CoreGui end)
-if not Gui.Parent then Gui.Parent = LocalPlayer:WaitForChild("PlayerGui") end
+if not Gui.Parent then
+    Gui.Parent = LP:WaitForChild("PlayerGui")
+end
 
 local OpenBtn = Instance.new("TextButton", Gui)
 OpenBtn.Size = UDim2.new(0, 110, 0, 34)
@@ -169,7 +192,7 @@ Layout.Padding = UDim.new(0, 5)
 Layout.HorizontalAlignment = Enum.HorizontalAlignment.Center
 Layout.VerticalAlignment = Enum.VerticalAlignment.Center
 
-for _, name in ipairs(TargetList) do
+for _, name in ipairs(Targets) do
     local btn = Instance.new("TextButton", List)
     btn.Size = UDim2.new(1, -12, 0, 26)
     btn.BackgroundColor3 = Color3.fromRGB(40, 44, 56)
@@ -181,8 +204,11 @@ for _, name in ipairs(TargetList) do
 
     btn.MouseButton1Click:Connect(function()
         Config.Selected[name] = not Config.Selected[name]
-        btn.BackgroundColor3 = Config.Selected[name] and Color3.fromRGB(46, 125, 75) or Color3.fromRGB(40, 44, 56)
-        btn.Text = (Config.Selected[name] and "[ ✓ ]  " or "[  ]  ") .. name
+        local on = Config.Selected[name]
+        btn.BackgroundColor3 = on
+            and Color3.fromRGB(46, 125, 75)
+            or Color3.fromRGB(40, 44, 56)
+        btn.Text = (on and "[ ✓ ]  " or "[  ]  ") .. name
     end)
 end
 
@@ -206,16 +232,28 @@ StartBtn.TextSize = 13
 StartBtn.Text = "AUTO FARMING: OFF"
 Instance.new("UICorner", StartBtn).CornerRadius = UDim.new(0, 8)
 
-OpenBtn.MouseButton1Click:Connect(function() Main.Visible = not Main.Visible end)
-CloseBtn.MouseButton1Click:Connect(function() Main.Visible = false end)
-StartBtn.MouseButton1Click:Connect(function()
-    Config.AutoFarm = not Config.AutoFarm
-    StartBtn.BackgroundColor3 = Config.AutoFarm and Color3.fromRGB(45, 165, 85) or Color3.fromRGB(190, 55, 55)
-    StartBtn.Text = Config.AutoFarm and "AUTO FARMING: ON" or "AUTO FARMING: OFF"
-    if not Config.AutoFarm then Status.Text = "Status: Dimatikan" end
+OpenBtn.MouseButton1Click:Connect(function()
+    Main.Visible = not Main.Visible
 end)
 
--- LOOP UTAMA
+CloseBtn.MouseButton1Click:Connect(function()
+    Main.Visible = false
+end)
+
+StartBtn.MouseButton1Click:Connect(function()
+    Config.AutoFarm = not Config.AutoFarm
+    local on = Config.AutoFarm
+    StartBtn.BackgroundColor3 = on
+        and Color3.fromRGB(45, 165, 85)
+        or Color3.fromRGB(190, 55, 55)
+    StartBtn.Text = on and "AUTO FARMING: ON" or "AUTO FARMING: OFF"
+    if on then
+        table.clear(Cooldown)
+    else
+        Status.Text = "Status: Dimatikan"
+    end
+end)
+
 task.spawn(function()
     while true do
         task.wait(0.2)
@@ -224,23 +262,24 @@ task.spawn(function()
         local root = getRoot()
         local target = getNearest()
         if not root or not target then
-            Status.Text = "Status: Mencari target aktif..."
+            Status.Text = "Status: Mencari target..."
             continue
         end
 
         local isBatu = string.find(target.Name, "Batu") ~= nil
-        if not equipBestTool(isBatu) then
-            Status.Text = "Status: Alat " .. (isBatu and "Beliung" or "Kapak") .. " tidak ada!"
+        if not equipBest(isBatu) then
+            local alat = isBatu and "Beliung" or "Kapak"
+            Status.Text = "Status: Alat " .. alat .. " tidak ada!"
             task.wait(1)
             continue
         end
 
-        local tpCF = getTeleportCFrame(target, isBatu)
+        local tpCF = getTpCF(target, isBatu)
         if tpCF then
             Status.Text = "Status: Teleport ke " .. target.Name
             root.CFrame = tpCF
             task.wait(0.25)
-            equipBestTool(isBatu)
+            equipBest(isBatu)
 
             Status.Text = "Status: Farming " .. target.Name
             VIM:SendKeyEvent(true, Enum.KeyCode.E, false, game)
@@ -248,10 +287,12 @@ task.spawn(function()
             VIM:SendKeyEvent(false, Enum.KeyCode.E, false, game)
 
             local t0 = tick()
-            while Config.AutoFarm and isTargetAvailable(target) do
-                if tick() - t0 > 25 then break end
+            while Config.AutoFarm and isVisible(target) do
+                if tick() - t0 > 20 then break end
                 task.wait(0.25)
             end
+
+            Cooldown[target] = tick() + 15
 
             if Config.AutoFarm then
                 Status.Text = "Status: Selesai! Jeda 2 detik..."
