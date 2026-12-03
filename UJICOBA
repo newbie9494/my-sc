@@ -1,0 +1,228 @@
+local Players = game:GetService("Players")
+local Workspace = game:GetService("Workspace")
+local VIM = game:GetService("VirtualInputManager")
+local CoreGui = game:GetService("CoreGui")
+local LocalPlayer = Players.LocalPlayer
+
+pcall(function()
+    local old = CoreGui:FindFirstChild("AlitHub_Farm") or LocalPlayer.PlayerGui:FindFirstChild("AlitHub_Farm")
+    if old then old:Destroy() end
+end)
+
+local Config = {
+    AutoFarm = false,
+    Selected = {
+        BatuBesar = false, BatuSedang = false, BatuKecil = false,
+        PohonBesar = false, PohonSedang = false, PohonKecil = false
+    }
+}
+
+local Pickaxes = {"BeliungArwah", "BeliungBesi", "BeliungKayu"}
+local Axes = {"KapakArwah", "KapakBesi", "KapakKayu"}
+local TargetList = {"BatuBesar", "BatuSedang", "BatuKecil", "PohonBesar", "PohonSedang", "PohonKecil"}
+
+local function getRoot()
+    local char = LocalPlayer.Character
+    local root = char and char:FindFirstChild("HumanoidRootPart")
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    return (root and hum and hum.Health > 0) and root or nil
+end
+
+local function equipBestTool(isBatu)
+    local char = LocalPlayer.Character
+    local bp = LocalPlayer:FindFirstChild("Backpack")
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    if not char or not bp or not hum then return false end
+
+    for _, name in ipairs(isBatu and Pickaxes or Axes) do
+        if char:FindFirstChild(name) then return true end
+        local tool = bp:FindFirstChild(name)
+        if tool and tool:IsA("Tool") then
+            hum:EquipTool(tool)
+            task.wait(0.2)
+            return true
+        end
+    end
+    return false
+end
+
+local function getCFrame(obj)
+    if obj:IsA("BasePart") then return obj.CFrame end
+    if obj:IsA("Model") then
+        local p = obj.PrimaryPart or obj:FindFirstChildWhichIsA("BasePart", true)
+        return p and p.CFrame or nil
+    end
+    return nil
+end
+
+local function getNearest()
+    local root = getRoot()
+    local folder = Workspace:FindFirstChild("BahanCraft")
+    if not root or not folder then return nil end
+
+    local best, dist = nil, math.huge
+    for _, obj in ipairs(folder:GetChildren()) do
+        if Config.Selected[obj.Name] then
+            local cf = getCFrame(obj)
+            if cf then
+                local d = (root.Position - cf.Position).Magnitude
+                if d < dist then
+                    dist = d
+                    best = obj
+                end
+            end
+        end
+    end
+    return best
+end
+
+-- UI SETUP
+local Gui = Instance.new("ScreenGui")
+Gui.Name = "AlitHub_Farm"
+Gui.ResetOnSpawn = false
+pcall(function() Gui.Parent = CoreGui end)
+if not Gui.Parent then Gui.Parent = LocalPlayer:WaitForChild("PlayerGui") end
+
+local OpenBtn = Instance.new("TextButton", Gui)
+OpenBtn.Size = UDim2.new(0, 110, 0, 34)
+OpenBtn.Position = UDim2.new(0, 15, 0.5, -17)
+OpenBtn.BackgroundColor3 = Color3.fromRGB(25, 28, 36)
+OpenBtn.TextColor3 = Color3.fromRGB(255, 215, 0)
+OpenBtn.Font = Enum.Font.GothamBold
+OpenBtn.TextSize = 13
+OpenBtn.Text = "ALIT HUB"
+OpenBtn.Active = true
+OpenBtn.Draggable = true
+Instance.new("UICorner", OpenBtn).CornerRadius = UDim.new(0, 8)
+
+local Main = Instance.new("Frame", Gui)
+Main.Size = UDim2.new(0, 260, 0, 345)
+Main.Position = UDim2.new(0.5, -130, 0.5, -172)
+Main.BackgroundColor3 = Color3.fromRGB(20, 22, 28)
+Main.Active = true
+Main.Draggable = true
+Instance.new("UICorner", Main).CornerRadius = UDim.new(0, 10)
+
+local Title = Instance.new("TextLabel", Main)
+Title.Size = UDim2.new(1, -40, 0, 35)
+Title.Position = UDim2.new(0, 12, 0, 0)
+Title.BackgroundTransparency = 1
+Title.Text = "ALIT HUB - FARMING"
+Title.TextColor3 = Color3.new(1, 1, 1)
+Title.Font = Enum.Font.GothamBold
+Title.TextSize = 13
+Title.TextXAlignment = Enum.TextXAlignment.Left
+
+local CloseBtn = Instance.new("TextButton", Main)
+CloseBtn.Size = UDim2.new(0, 26, 0, 26)
+CloseBtn.Position = UDim2.new(1, -32, 0, 5)
+CloseBtn.BackgroundColor3 = Color3.fromRGB(180, 50, 50)
+CloseBtn.Text = "X"
+CloseBtn.TextColor3 = Color3.new(1, 1, 1)
+CloseBtn.Font = Enum.Font.GothamBold
+CloseBtn.TextSize = 12
+Instance.new("UICorner", CloseBtn).CornerRadius = UDim.new(0, 6)
+
+local List = Instance.new("Frame", Main)
+List.Size = UDim2.new(1, -24, 0, 200)
+List.Position = UDim2.new(0, 12, 0, 40)
+List.BackgroundColor3 = Color3.fromRGB(28, 31, 40)
+Instance.new("UICorner", List).CornerRadius = UDim.new(0, 8)
+
+local Layout = Instance.new("UIListLayout", List)
+Layout.Padding = UDim.new(0, 5)
+Layout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+Layout.VerticalAlignment = Enum.VerticalAlignment.Center
+
+for _, name in ipairs(TargetList) do
+    local btn = Instance.new("TextButton", List)
+    btn.Size = UDim2.new(1, -12, 0, 26)
+    btn.BackgroundColor3 = Color3.fromRGB(40, 44, 56)
+    btn.TextColor3 = Color3.fromRGB(210, 210, 210)
+    btn.Font = Enum.Font.GothamSemibold
+    btn.TextSize = 12
+    btn.Text = "[  ]  " .. name
+    Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
+
+    btn.MouseButton1Click:Connect(function()
+        Config.Selected[name] = not Config.Selected[name]
+        btn.BackgroundColor3 = Config.Selected[name] and Color3.fromRGB(46, 125, 75) or Color3.fromRGB(40, 44, 56)
+        btn.Text = (Config.Selected[name] and "[ ✓ ]  " or "[  ]  ") .. name
+    end)
+end
+
+local Status = Instance.new("TextLabel", Main)
+Status.Size = UDim2.new(1, -24, 0, 22)
+Status.Position = UDim2.new(0, 12, 0, 248)
+Status.BackgroundTransparency = 1
+Status.Text = "Status: Siap"
+Status.TextColor3 = Color3.fromRGB(255, 215, 0)
+Status.Font = Enum.Font.Gotham
+Status.TextSize = 11
+Status.TextXAlignment = Enum.TextXAlignment.Left
+
+local StartBtn = Instance.new("TextButton", Main)
+StartBtn.Size = UDim2.new(1, -24, 0, 40)
+StartBtn.Position = UDim2.new(0, 12, 0, 280)
+StartBtn.BackgroundColor3 = Color3.fromRGB(190, 55, 55)
+StartBtn.TextColor3 = Color3.new(1, 1, 1)
+StartBtn.Font = Enum.Font.GothamBold
+StartBtn.TextSize = 13
+StartBtn.Text = "AUTO FARMING: OFF"
+Instance.new("UICorner", StartBtn).CornerRadius = UDim.new(0, 8)
+
+OpenBtn.MouseButton1Click:Connect(function() Main.Visible = not Main.Visible end)
+CloseBtn.MouseButton1Click:Connect(function() Main.Visible = false end)
+StartBtn.MouseButton1Click:Connect(function()
+    Config.AutoFarm = not Config.AutoFarm
+    StartBtn.BackgroundColor3 = Config.AutoFarm and Color3.fromRGB(45, 165, 85) or Color3.fromRGB(190, 55, 55)
+    StartBtn.Text = Config.AutoFarm and "AUTO FARMING: ON" or "AUTO FARMING: OFF"
+    if not Config.AutoFarm then Status.Text = "Status: Dimatikan" end
+end)
+
+-- LOOP UTAMA
+task.spawn(function()
+    while true do
+        task.wait(0.2)
+        if not Config.AutoFarm then continue end
+
+        local root = getRoot()
+        local target = getNearest()
+        if not root or not target then
+            Status.Text = "Status: Mencari target..."
+            continue
+        end
+
+        local isBatu = string.find(target.Name, "Batu") ~= nil
+        if not equipBestTool(isBatu) then
+            Status.Text = "Status: Alat " .. (isBatu and "Beliung" or "Kapak") .. " tidak ada!"
+            task.wait(1)
+            continue
+        end
+
+        local cf = getCFrame(target)
+        if cf then
+            Status.Text = "Status: Teleport ke " .. target.Name
+            root.CFrame = cf * CFrame.new(0, 2, 3)
+            task.wait(0.25)
+            equipBestTool(isBatu)
+
+            Status.Text = "Status: Farming " .. target.Name
+            VIM:SendKeyEvent(true, Enum.KeyCode.E, false, game)
+            task.wait(0.5)
+            VIM:SendKeyEvent(false, Enum.KeyCode.E, false, game)
+
+            local t0 = tick()
+            while Config.AutoFarm and target and target.Parent ~= nil do
+                if target:IsA("BasePart") and target.Transparency >= 1 and not target.CanCollide then break end
+                if tick() - t0 > 25 then break end
+                task.wait(0.25)
+            end
+
+            if Config.AutoFarm then
+                Status.Text = "Status: Selesai! Jeda 2 detik..."
+                task.wait(2)
+            end
+        end
+    end
+end)
