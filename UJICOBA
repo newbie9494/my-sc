@@ -4,25 +4,32 @@ local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local UserInputService = game:GetService("UserInputService")
-local CoreGui = game:GetService("CoreGui")
 local LP = Players.LocalPlayer
 local PlayerGui = LP:WaitForChild("PlayerGui", 10)
 
--- Matikan semua loop lama dari versi sebelumnya
+-- Matikan semua loop lama dengan aman
 _G.AlitHubCraftFarmActive = false
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 local RUN_ID = tick() .. "_" .. math.random(1000, 9999)
 env._AlitFarmRunId = RUN_ID
 env._AlitCraftRunId = RUN_ID
 
-pcall(function()
-    for _, p in ipairs({CoreGui, PlayerGui}) do
-        if p then
-            local old = p:FindFirstChild("AlitHub_Farm")
+local function cleanupOldGui(container)
+    if not container then return end
+    pcall(function()
+        for _, name in ipairs({"AlitHub_Farm", "AlitHub_Craft"}) do
+            local old = container:FindFirstChild(name)
             if old then old:Destroy() end
         end
-    end
-end)
+    end)
+end
+
+if typeof(gethui) == "function" then
+    local ok, hui = pcall(gethui)
+    if ok then cleanupOldGui(hui) end
+end
+pcall(function() cleanupOldGui(game:GetService("CoreGui")) end)
+cleanupOldGui(PlayerGui)
 task.wait(0.1)
 
 local Config = {
@@ -44,7 +51,9 @@ local NodeCooldowns = {
 local LockedNodes = {}
 local LockedNodeIds = {}
 local LockedPosKeys = {}
-local lastTargetPosKey = nil
+local lastTargetObj = nil
+local lastNodeId = nil
+local lastPosKey = nil
 
 local Pickaxes = {"BeliungArwah", "BeliungBesi", "BeliungKayu"}
 local Axes = {"KapakArwah", "KapakBesi", "KapakKayu"}
@@ -246,9 +255,12 @@ local function lockTargetAll(obj, posKey, seconds)
     if posKey then
         LockedPosKeys[posKey] = untilT
     end
+    local realPos = getPromptWorldPos(obj)
+    if realPos then
+        LockedPosKeys[makePosKey(realPos)] = untilT
+    end
 end
 
--- Aman untuk StreamingEnabled: tidak menolak node hanya karena prompt/part jauh belum ter-stream
 local function isNodeReady(obj, requireStreamed)
     if not obj or not obj.Parent then return false end
     if obj:GetAttribute("Tumbang") == true then return false end
@@ -275,10 +287,15 @@ local function isNodeReady(obj, requireStreamed)
 end
 
 local function isNodeLocked(obj, pos)
-    if isTimedLocked(LockedNodes, obj) then return true end
+    if obj == lastTargetObj then return true end
     local nodeId = obj:GetAttribute("NodeId")
+    if nodeId ~= nil and nodeId == lastNodeId then return true end
+    if isTimedLocked(LockedNodes, obj) then return true end
     if isTimedLocked(LockedNodeIds, nodeId) then return true end
-    if pos and isTimedLocked(LockedPosKeys, makePosKey(pos)) then return true end
+    if pos then
+        local pk = makePosKey(pos)
+        if pk == lastPosKey or isTimedLocked(LockedPosKeys, pk) then return true end
+    end
     return false
 end
 
@@ -366,10 +383,7 @@ local function getTpCFrame(obj, char, hum, root)
         local half = getOrientedBoxHalfExtent(main, dir)
         local standXZ
         if isBatu then
-            local standDist = half + 3.0
-            if standDist > maxDist - 0.5 then
-                standDist = math.max(half + 2.2, maxDist - 0.5)
-            end
+            local standDist = math.max(half + 2.2, math.min(maxDist - 0.5, half + 3.0))
             standXZ = main.Position + dir * standDist
         else
             local standDist = math.clamp(maxDist - 3, 4, 6.2)
@@ -421,9 +435,11 @@ end
 
 local function instantTeleportTo(root, targetCFrame)
     if root then
+        pcall(function() root.Velocity = Vector3.new(0, 0, 0) end)
         root.AssemblyLinearVelocity = Vector3.zero
         root.AssemblyAngularVelocity = Vector3.zero
         root.CFrame = targetCFrame
+        pcall(function() root.Velocity = Vector3.new(0, 0, 0) end)
         root.AssemblyLinearVelocity = Vector3.zero
         root.AssemblyAngularVelocity = Vector3.zero
     end
@@ -448,58 +464,46 @@ local function getNearest()
     collectCandidateNodes(folder, candidates)
 
     local best, bestPosKey, dist = nil, nil, math.huge
-    local fallbackObj, fallbackKey, fallbackDist = nil, nil, math.huge
-
     for _, obj in ipairs(candidates) do
         local pos = getPromptWorldPos(obj)
         if pos and not isNodeLocked(obj, pos) and isNodeReady(obj, false) then
-            local pKey = makePosKey(pos)
             local d = (root.Position - pos).Magnitude
-            if pKey == lastTargetPosKey then
-                if d < fallbackDist then
-                    fallbackDist = d
-                    fallbackObj = obj
-                    fallbackKey = pKey
-                end
-            elseif d < dist then
+            if d < dist then
                 dist = d
                 best = obj
-                bestPosKey = pKey
+                bestPosKey = makePosKey(pos)
             end
         end
     end
 
-    if best then
-        return best, bestPosKey
-    end
-    return fallbackObj, fallbackKey
+    return best, bestPosKey
 end
 
-local function triggerHarvestOnce(prompt, useHoldMethod)
+local function triggerHarvest(prompt)
     if not prompt or not prompt.Enabled then return false end
     pcall(function() prompt.RequiresLineOfSight = false end)
 
-    if not useHoldMethod and typeof(fireproximityprompt) == "function" then
+    if typeof(fireproximityprompt) == "function" then
         pcall(function() fireproximityprompt(prompt) end)
-        return true
+        task.wait(0.25)
+        if autoMiningActive or activeNodeFelled or not prompt.Enabled then
+            return true
+        end
     end
 
     local holdDur = (prompt.HoldDuration and prompt.HoldDuration > 0)
-        and (prompt.HoldDuration + 0.15) or 0.45
+        and (prompt.HoldDuration + 0.2) or 0.5
     pcall(function() prompt:InputHoldBegin() end)
     task.wait(holdDur)
     pcall(function() prompt:InputHoldEnd() end)
     return true
 end
 
--- UI SETUP (bersihkan CoreGui & PlayerGui, pakai MouseButton1Click)
+-- UI SETUP di PlayerGui (seperti alithub.txt agar stabil di PC & Mobile)
 local Gui = Instance.new("ScreenGui")
 Gui.Name = "AlitHub_Farm"
 Gui.ResetOnSpawn = false
-pcall(function() Gui.Parent = CoreGui end)
-if not Gui.Parent then
-    Gui.Parent = PlayerGui
-end
+Gui.Parent = PlayerGui
 
 local OpenBtn = Instance.new("TextButton", Gui)
 OpenBtn.Size = UDim2.new(0, 110, 0, 34)
@@ -560,7 +564,7 @@ for _, name in ipairs(Targets) do
     btn.Text = "[  ]  " .. name
     Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
 
-    btn.MouseButton1Click:Connect(function()
+    btn.Activated:Connect(function()
         Config.Selected[name] = not Config.Selected[name]
         local on = Config.Selected[name]
         btn.BackgroundColor3 = on
@@ -590,7 +594,7 @@ StartBtn.TextSize = 13
 StartBtn.Text = "AUTO FARMING: OFF"
 Instance.new("UICorner", StartBtn).CornerRadius = UDim.new(0, 8)
 
--- Drag manual (PC + Mobile)
+-- Drag manual (PC + Mobile, sama seperti alithub.txt)
 local dragToggle, dragInput, dragStart, startPos
 Main.InputBegan:Connect(function(input)
     if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
@@ -625,15 +629,15 @@ LP.Idled:Connect(function()
     end
 end)
 
-OpenBtn.MouseButton1Click:Connect(function()
+OpenBtn.Activated:Connect(function()
     Main.Visible = not Main.Visible
 end)
 
-CloseBtn.MouseButton1Click:Connect(function()
+CloseBtn.Activated:Connect(function()
     Main.Visible = false
 end)
 
-StartBtn.MouseButton1Click:Connect(function()
+StartBtn.Activated:Connect(function()
     _G.AlitHubCraftFarmActive = not _G.AlitHubCraftFarmActive
     local on = _G.AlitHubCraftFarmActive
     StartBtn.BackgroundColor3 = on
@@ -644,7 +648,9 @@ StartBtn.MouseButton1Click:Connect(function()
         table.clear(LockedNodes)
         table.clear(LockedNodeIds)
         table.clear(LockedPosKeys)
-        lastTargetPosKey = nil
+        lastTargetObj = nil
+        lastNodeId = nil
+        lastPosKey = nil
     else
         autoMiningActive = false
         activeMiningNodeId = nil
@@ -684,15 +690,36 @@ task.spawn(function()
 
             local target, posKey = getNearest()
             if not target then
-                Status.Text = "Status: Mencari target..."
+                Status.Text = "Status: Semua target kosong/cooldown..."
+                task.wait(0.8)
                 return
             end
             currentTarget = target
             currentPosKey = posKey
-            lastTargetPosKey = posKey
 
             local nodeId = target:GetAttribute("NodeId")
             local tag = nodeId and (" #" .. tostring(nodeId)) or ""
+
+            -- Stream dulu sebelum teleport untuk memastikan node TIDAK sudah kosong
+            if not getMainPart(target) or not findNodePrompt(target) then
+                local approxPos = getPromptWorldPos(target)
+                if approxPos then
+                    pcall(function() LP:RequestStreamAroundAsync(approxPos) end)
+                    local waitStream = tick() + 1.0
+                    while tick() < waitStream and (not getMainPart(target) or not findNodePrompt(target)) do
+                        task.wait(0.05)
+                    end
+                end
+            end
+
+            if not isNodeReady(target, true) then
+                lockTargetAll(target, posKey)
+                lastTargetObj = target
+                lastNodeId = nodeId
+                lastPosKey = posKey
+                Status.Text = "Status: Lewati kosong" .. tag
+                return
+            end
 
             local isBatu = string.find(target.Name, "Batu") ~= nil
             local tool = equipBest(isBatu)
@@ -703,23 +730,19 @@ task.spawn(function()
                 return
             end
 
-            -- Jika part/prompt jauh belum ter-stream, teleport ke dekatnya dulu lalu tunggu stream selesai
-            if not getMainPart(target) or not findNodePrompt(target) then
-                local approxPos = getPromptWorldPos(target)
-                if approxPos then
-                    pcall(function() LP:RequestStreamAroundAsync(approxPos) end)
-                    local waitStream = tick() + 1.2
-                    while tick() < waitStream and (not getMainPart(target) or not findNodePrompt(target)) do
-                        task.wait(0.05)
-                    end
-                end
-            end
-
             local targetCF, centerPos, needNoCollide = getTpCFrame(target, char, hum, root)
             if not targetCF or not centerPos then
                 lockTargetAll(target, posKey, 120)
+                lastTargetObj = target
+                lastNodeId = nodeId
+                lastPosKey = posKey
                 return
             end
+
+            -- Tandai sebelum teleport agar mustahil dipilih ulang
+            lastTargetObj = target
+            lastNodeId = nodeId
+            lastPosKey = posKey
 
             if needNoCollide then
                 savedCollide = setNodeCollisionTemp(target, false)
@@ -730,11 +753,13 @@ task.spawn(function()
             task.wait(Config.TeleportDelay)
 
             if not _G.AlitHubCraftFarmActive or env._AlitCraftRunId ~= RUN_ID then
+                lockTargetAll(target, posKey)
                 return
             end
 
             if not isNodeReady(target, true) then
                 lockTargetAll(target, posKey)
+                Status.Text = "Status: Kosong" .. tag .. ", pindah..."
                 return
             end
 
@@ -747,6 +772,7 @@ task.spawn(function()
             local prompt = findNodePrompt(target)
             if not prompt or not prompt.Enabled then
                 lockTargetAll(target, posKey)
+                Status.Text = "Status: Prompt nonaktif" .. tag
                 return
             end
 
@@ -755,10 +781,10 @@ task.spawn(function()
             activeMiningNodeId = nodeId
             Status.Text = "Status: Farming " .. target.Name .. tag
 
-            triggerHarvestOnce(prompt, false)
+            triggerHarvest(prompt)
 
             local t0 = tick()
-            local triedHold = false
+            local retriedHold = false
             while _G.AlitHubCraftFarmActive and env._AlitCraftRunId == RUN_ID and not activeNodeFelled and isNodeReady(target, true) do
                 local elapsed = tick() - t0
                 if elapsed > Config.MaxWaitSeconds then
@@ -775,9 +801,9 @@ task.spawn(function()
                     if not tool then break end
                 end
 
-                if not triedHold and not autoMiningActive and elapsed >= 0.7 then
-                    triedHold = true
-                    triggerHarvestOnce(prompt, true)
+                if not retriedHold and not autoMiningActive and elapsed >= 1.5 then
+                    retriedHold = true
+                    triggerHarvest(prompt)
                 end
 
                 task.wait(0.15)
@@ -791,11 +817,12 @@ task.spawn(function()
             if finished then
                 lockTargetAll(target, posKey)
                 if _G.AlitHubCraftFarmActive then
-                    Status.Text = "Status: Selesai" .. tag .. "! Pindah..."
+                    Status.Text = "Status: Selesai" .. tag .. " -> berikutnya"
                     task.wait(Config.PostFarmDelay)
                 end
             else
                 lockTargetAll(target, posKey, 120)
+                Status.Text = "Status: Timeout" .. tag .. " -> berikutnya"
             end
         end)
 
