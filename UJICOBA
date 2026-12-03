@@ -19,7 +19,7 @@ local Config = {
     }
 }
 
-local Cooldown = {}
+local CooldownPos = {}
 local Pickaxes = {"BeliungArwah", "BeliungBesi", "BeliungKayu"}
 local Axes = {"KapakArwah", "KapakBesi", "KapakKayu"}
 local Targets = {
@@ -45,7 +45,7 @@ local function equipBest(isBatu)
         local tool = bp:FindFirstChild(name)
         if tool and tool:IsA("Tool") then
             hum:EquipTool(tool)
-            task.wait(0.2)
+            task.wait(0.25)
             return true
         end
     end
@@ -76,6 +76,19 @@ local function getPos(obj)
         if p then return p.Position end
     end
     return nil
+end
+
+local function isPosOnCooldown(pos)
+    local now = tick()
+    for i = #CooldownPos, 1, -1 do
+        local entry = CooldownPos[i]
+        if now > entry.expire then
+            table.remove(CooldownPos, i)
+        elseif (pos - entry.pos).Magnitude < 8 then
+            return true
+        end
+    end
+    return false
 end
 
 local function getTpCF(obj, isBatu)
@@ -112,25 +125,44 @@ local function getNearest()
     if not root or not folder then return nil end
 
     local best, dist = nil, math.huge
-    local now = tick()
-
     for _, obj in ipairs(folder:GetDescendants()) do
         if Config.Selected[obj.Name]
             and (obj:IsA("Model") or obj:IsA("BasePart")) then
-            local cd = Cooldown[obj]
-            if (not cd or now > cd) and isVisible(obj) then
-                local pos = getPos(obj)
-                if pos then
-                    local d = (root.Position - pos).Magnitude
-                    if d < dist then
-                        dist = d
-                        best = obj
-                    end
+            if obj.Parent and obj.Parent.Name == obj.Name then
+                continue
+            end
+            local pos = getPos(obj)
+            if pos and not isPosOnCooldown(pos) and isVisible(obj) then
+                local d = (root.Position - pos).Magnitude
+                if d < dist then
+                    dist = d
+                    best = obj
                 end
             end
         end
     end
     return best
+end
+local function triggerFarmAction(target)
+    local prompt = target:FindFirstChildWhichIsA("ProximityPrompt", true)
+    if not prompt and target.Parent then
+        prompt = target.Parent:FindFirstChildWhichIsA("ProximityPrompt")
+    end
+
+    if prompt then
+        pcall(function() prompt:InputHoldBegin() end)
+        if typeof(fireproximityprompt) == "function" then
+            pcall(function() fireproximityprompt(prompt) end)
+        end
+    end
+
+    VIM:SendKeyEvent(true, Enum.KeyCode.E, false, game)
+    task.wait(0.5)
+    VIM:SendKeyEvent(false, Enum.KeyCode.E, false, game)
+
+    if prompt then
+        pcall(function() prompt:InputHoldEnd() end)
+    end
 end
 
 local Gui = Instance.new("ScreenGui")
@@ -248,7 +280,7 @@ StartBtn.MouseButton1Click:Connect(function()
         or Color3.fromRGB(190, 55, 55)
     StartBtn.Text = on and "AUTO FARMING: ON" or "AUTO FARMING: OFF"
     if on then
-        table.clear(Cooldown)
+        table.clear(CooldownPos)
     else
         Status.Text = "Status: Dimatikan"
     end
@@ -274,17 +306,16 @@ task.spawn(function()
             continue
         end
 
+        local targetPos = getPos(target)
         local tpCF = getTpCF(target, isBatu)
-        if tpCF then
+        if tpCF and targetPos then
             Status.Text = "Status: Teleport ke " .. target.Name
             root.CFrame = tpCF
-            task.wait(0.25)
+            task.wait(0.35)
             equipBest(isBatu)
 
             Status.Text = "Status: Farming " .. target.Name
-            VIM:SendKeyEvent(true, Enum.KeyCode.E, false, game)
-            task.wait(0.5)
-            VIM:SendKeyEvent(false, Enum.KeyCode.E, false, game)
+            triggerFarmAction(target)
 
             local t0 = tick()
             while Config.AutoFarm and isVisible(target) do
@@ -292,7 +323,7 @@ task.spawn(function()
                 task.wait(0.25)
             end
 
-            Cooldown[target] = tick() + 15
+            table.insert(CooldownPos, {pos = targetPos, expire = tick() + 20})
 
             if Config.AutoFarm then
                 Status.Text = "Status: Selesai! Jeda 2 detik..."
