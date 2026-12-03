@@ -5,10 +5,12 @@ local CoreGui = game:GetService("CoreGui")
 local LP = Players.LocalPlayer
 
 pcall(function()
-    local g1 = CoreGui:FindFirstChild("AlitHub_Farm")
-    local g2 = LP.PlayerGui:FindFirstChild("AlitHub_Farm")
-    if g1 then g1:Destroy() end
-    if g2 then g2:Destroy() end
+    for _, parent in ipairs({CoreGui, LP:FindFirstChild("PlayerGui")}) do
+        if parent then
+            local old = parent:FindFirstChild("AlitHub_Farm")
+            if old then old:Destroy() end
+        end
+    end
 end)
 
 local Config = {
@@ -19,7 +21,7 @@ local Config = {
     }
 }
 
-local CooldownPos = {}
+local CooldownObj = {}
 local Pickaxes = {"BeliungArwah", "BeliungBesi", "BeliungKayu"}
 local Axes = {"KapakArwah", "KapakBesi", "KapakKayu"}
 local Targets = {
@@ -34,26 +36,56 @@ local function getRoot()
     return (root and hum and hum.Health > 0) and root or nil
 end
 
+-- 1. Equip dengan verifikasi nyata hingga tool masuk ke Character
 local function equipBest(isBatu)
     local char = LP.Character
     local bp = LP:FindFirstChild("Backpack")
     local hum = char and char:FindFirstChildOfClass("Humanoid")
     if not char or not bp or not hum then return false end
 
-    for _, name in ipairs(isBatu and Pickaxes or Axes) do
-        if char:FindFirstChild(name) then return true end
-        local tool = bp:FindFirstChild(name)
-        if tool and tool:IsA("Tool") then
-            hum:EquipTool(tool)
-            task.wait(0.25)
+    local list = isBatu and Pickaxes or Axes
+    for _, name in ipairs(list) do
+        local inChar = char:FindFirstChild(name)
+        if inChar and inChar:IsA("Tool") then
             return true
+        end
+
+        local inBp = bp:FindFirstChild(name)
+        if inBp and inBp:IsA("Tool") then
+            hum:EquipTool(inBp)
+            local deadline = tick() + 0.8
+            while tick() < deadline do
+                if char:FindFirstChild(name) then
+                    return true
+                end
+                task.wait(0.05)
+            end
         end
     end
     return false
 end
 
-local function isVisible(obj)
+-- 2. Deteksi apakah target sudah habis/selesai ditambang
+local function isTargetAvailable(obj)
     if not obj or not obj.Parent then return false end
+
+    local prompt = obj:FindFirstChildWhichIsA("ProximityPrompt", true)
+    if prompt and not prompt.Enabled then
+        return false
+    end
+
+    -- Cek atribut atau ValueObject umum (HP, Health, Broken, Active)
+    local brokenAttr = obj:GetAttribute("Broken") or obj:GetAttribute("IsBroken")
+    if brokenAttr == true then return false end
+
+    for _, name in ipairs({"HP", "Health", "Darah"}) do
+        local val = obj:FindFirstChild(name, true)
+        if val and val:IsA("ValueBase") and tonumber(val.Value) then
+            if tonumber(val.Value) <= 0 then return false end
+        end
+    end
+
+    -- Cek visibilitas part fisik
     if obj:IsA("BasePart") then
         return obj.Transparency < 0.9
     elseif obj:IsA("Model") then
@@ -66,50 +98,32 @@ local function isVisible(obj)
     return false
 end
 
-local function getPos(obj)
-    if obj:IsA("BasePart") then return obj.Position end
-    if obj:IsA("Model") then
-        if obj.PrimaryPart then return obj.PrimaryPart.Position end
-        local ok, cf = pcall(function() return obj:GetBoundingBox() end)
-        if ok and cf then return cf.Position end
-        local p = obj:FindFirstChildWhichIsA("BasePart", true)
-        if p then return p.Position end
-    end
-    return nil
-end
-
-local function isPosOnCooldown(pos)
-    local now = tick()
-    for i = #CooldownPos, 1, -1 do
-        local entry = CooldownPos[i]
-        if now > entry.expire then
-            table.remove(CooldownPos, i)
-        elseif (pos - entry.pos).Magnitude < 8 then
-            return true
-        end
-    end
-    return false
-end
-
+-- 3. Hitung titik teleport aman berpatokan pada bagian tertinggi / prompt
 local function getTpCF(obj, isBatu)
+    local prompt = obj:FindFirstChildWhichIsA("ProximityPrompt", true)
+    local anchorPart = (prompt and prompt.Parent and prompt.Parent:IsA("BasePart"))
+        and prompt.Parent or nil
+
     if isBatu then
         if obj:IsA("Model") then
             local ok, cf, sz = pcall(function()
                 return obj:GetBoundingBox()
             end)
             if ok and cf and sz then
-                local y = cf.Position.Y + (sz.Y / 2) + 4
-                return CFrame.new(cf.Position.X, y, cf.Position.Z)
+                local topY = cf.Position.Y + (sz.Y / 2) + 4
+                return CFrame.new(cf.Position.X, topY, cf.Position.Z)
             end
         end
-        local p = obj:IsA("BasePart") and obj
+        local p = anchorPart
+            or (obj:IsA("BasePart") and obj)
             or obj:FindFirstChildWhichIsA("BasePart", true)
         if p then
-            local y = p.Position.Y + (p.Size.Y / 2) + 4
-            return CFrame.new(p.Position.X, y, p.Position.Z)
+            local topY = p.Position.Y + (p.Size.Y / 2) + 4
+            return CFrame.new(p.Position.X, topY, p.Position.Z)
         end
     else
-        local p = obj:IsA("BasePart") and obj
+        local p = anchorPart
+            or (obj:IsA("BasePart") and obj)
             or obj.PrimaryPart
             or obj:FindFirstChildWhichIsA("BasePart", true)
         if p then
@@ -119,20 +133,29 @@ local function getTpCF(obj, isBatu)
     return nil
 end
 
+-- 4. Pencarian target terdekat dengan filter induk & cooldown per-Instance
 local function getNearest()
     local root = getRoot()
     local folder = Workspace:FindFirstChild("BahanCraft")
     if not root or not folder then return nil end
 
     local best, dist = nil, math.huge
+    local now = tick()
+
     for _, obj in ipairs(folder:GetDescendants()) do
         if Config.Selected[obj.Name]
             and (obj:IsA("Model") or obj:IsA("BasePart")) then
-            if obj.Parent and obj.Parent.Name == obj.Name then
-                continue
-            end
-            local pos = getPos(obj)
-            if pos and not isPosOnCooldown(pos) and isVisible(obj) then
+            -- Pastikan bukan part anak di dalam model bernama sama
+            local parentIsTarget = obj.Parent
+                and Config.Selected[obj.Parent.Name] ~= nil
+            if parentIsTarget then continue end
+
+            local expire = CooldownObj[obj]
+            if expire and now < expire then continue end
+
+            if isTargetAvailable(obj) then
+                local pos = obj:IsA("BasePart") and obj.Position
+                    or (obj:GetPivot().Position)
                 local d = (root.Position - pos).Magnitude
                 if d < dist then
                     dist = d
@@ -143,28 +166,31 @@ local function getNearest()
     end
     return best
 end
+-- 5. Interaksi tunggal tanpa konflik ganda E + ProximityPrompt
 local function triggerFarmAction(target)
     local prompt = target:FindFirstChildWhichIsA("ProximityPrompt", true)
-    if not prompt and target.Parent then
-        prompt = target.Parent:FindFirstChildWhichIsA("ProximityPrompt")
-    end
-
-    if prompt then
-        pcall(function() prompt:InputHoldBegin() end)
+    if prompt and prompt.Enabled then
+        local holdTime = math.max(prompt.HoldDuration or 0.5, 0.5)
         if typeof(fireproximityprompt) == "function" then
-            pcall(function() fireproximityprompt(prompt) end)
+            pcall(function()
+                fireproximityprompt(prompt)
+            end)
+        else
+            pcall(function() prompt:InputHoldBegin() end)
+            task.wait(holdTime)
+            pcall(function() prompt:InputHoldEnd() end)
         end
+        return true
     end
 
+    -- Cadangan hanya jika objek tidak memakai ProximityPrompt
     VIM:SendKeyEvent(true, Enum.KeyCode.E, false, game)
     task.wait(0.5)
     VIM:SendKeyEvent(false, Enum.KeyCode.E, false, game)
-
-    if prompt then
-        pcall(function() prompt:InputHoldEnd() end)
-    end
+    return true
 end
 
+-- UI SETUP
 local Gui = Instance.new("ScreenGui")
 Gui.Name = "AlitHub_Farm"
 Gui.ResetOnSpawn = false
@@ -280,55 +306,68 @@ StartBtn.MouseButton1Click:Connect(function()
         or Color3.fromRGB(190, 55, 55)
     StartBtn.Text = on and "AUTO FARMING: ON" or "AUTO FARMING: OFF"
     if on then
-        table.clear(CooldownPos)
+        table.clear(CooldownObj)
     else
         Status.Text = "Status: Dimatikan"
     end
 end)
 
+-- 6. Loop utama terlindungi pcall agar aman dari error runtime
 task.spawn(function()
     while true do
         task.wait(0.2)
         if not Config.AutoFarm then continue end
 
-        local root = getRoot()
-        local target = getNearest()
-        if not root or not target then
-            Status.Text = "Status: Mencari target..."
-            continue
-        end
+        local ok, err = pcall(function()
+            local root = getRoot()
+            local target = getNearest()
+            if not root or not target then
+                Status.Text = "Status: Mencari target..."
+                return
+            end
 
-        local isBatu = string.find(target.Name, "Batu") ~= nil
-        if not equipBest(isBatu) then
-            local alat = isBatu and "Beliung" or "Kapak"
-            Status.Text = "Status: Alat " .. alat .. " tidak ada!"
-            task.wait(1)
-            continue
-        end
+            local isBatu = string.find(target.Name, "Batu") ~= nil
+            if not equipBest(isBatu) then
+                local alat = isBatu and "Beliung" or "Kapak"
+                Status.Text = "Status: Alat " .. alat .. " gagal dipasang!"
+                task.wait(1)
+                return
+            end
 
-        local targetPos = getPos(target)
-        local tpCF = getTpCF(target, isBatu)
-        if tpCF and targetPos then
+            local tpCF = getTpCF(target, isBatu)
+            if not tpCF then
+                CooldownObj[target] = tick() + 10
+                return
+            end
+
             Status.Text = "Status: Teleport ke " .. target.Name
             root.CFrame = tpCF
-            task.wait(0.35)
-            equipBest(isBatu)
+            task.wait(0.3)
+
+            if not equipBest(isBatu) then return end
 
             Status.Text = "Status: Farming " .. target.Name
             triggerFarmAction(target)
 
             local t0 = tick()
-            while Config.AutoFarm and isVisible(target) do
+            while Config.AutoFarm and isTargetAvailable(target) do
                 if tick() - t0 > 20 then break end
                 task.wait(0.25)
             end
 
-            table.insert(CooldownPos, {pos = targetPos, expire = tick() + 20})
+            -- Tandai instance spesifik ini saja agar target sebelahnya tetap bisa diambil
+            CooldownObj[target] = tick() + 15
 
             if Config.AutoFarm then
                 Status.Text = "Status: Selesai! Jeda 2 detik..."
                 task.wait(2)
             end
+        end)
+
+        if not ok then
+            Status.Text = "Status: Reset siklus..."
+            warn("[ALIT HUB] Error tertangani:", err)
+            task.wait(1)
         end
     end
 end)
