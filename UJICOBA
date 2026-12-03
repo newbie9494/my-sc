@@ -15,7 +15,6 @@ end)
 
 local Config = {
     AutoFarm = false,
-    CooldownSec = 35,
     PreInteractDelay = 0.5,
     Selected = {
         BatuBesar = false, BatuSedang = false, BatuKecil = false,
@@ -23,10 +22,14 @@ local Config = {
     }
 }
 
-local LockedInstances = {}
-local LockedSpots = {}
-local InitialPosMap = {}
+-- Cooldown sesuai TambangConfig (detik)
+local NodeCooldowns = {
+    BatuKecil = 60, PohonKecil = 60,
+    BatuSedang = 180, PohonSedang = 180,
+    BatuBesar = 300, PohonBesar = 300
+}
 
+local LockedNodes = {}
 local Pickaxes = {"BeliungArwah", "BeliungBesi", "BeliungKayu"}
 local Axes = {"KapakArwah", "KapakBesi", "KapakKayu"}
 local Targets = {
@@ -67,7 +70,7 @@ local function equipBest(isBatu)
     return nil
 end
 
-local function getObjCurrentPos(obj)
+local function getObjPos(obj)
     if not obj or not obj.Parent then return nil end
     if obj:IsA("BasePart") then return obj.Position end
     if obj:IsA("Model") then
@@ -79,114 +82,92 @@ local function getObjCurrentPos(obj)
     return nil
 end
 
+-- Deteksi utama berdasarkan TambangController (LocalTransparencyModifier = 1 saat tumbang)
+local function isNodeReady(obj)
+    if not obj or not obj.Parent then return false end
+
+    if obj:IsA("BasePart") then
+        return obj.Transparency < 0.9 and obj.LocalTransparencyModifier < 0.9
+    elseif obj:IsA("Model") then
+        local hasPart = false
+        for _, d in ipairs(obj:GetDescendants()) do
+            if d:IsA("BasePart") then
+                hasPart = true
+                if d.Transparency >= 0.9 or d.LocalTransparencyModifier >= 0.9 then
+                    return false
+                end
+            end
+        end
+        return hasPart
+    end
+    return false
+end
+
+local function lockNode(obj)
+    if not obj then return end
+    local cd = NodeCooldowns[obj.Name] or 60
+    LockedNodes[obj] = tick() + cd
+end
+
+local function isNodeLocked(obj)
+    local exp = LockedNodes[obj]
+    if not exp then return false end
+    -- Jika waktu cooldown habis ATAU node sudah terlihat tumbuh kembali, buka kunci
+    if tick() >= exp then
+        LockedNodes[obj] = nil
+        return false
+    end
+    return true
+end
+
 local function findNearbyPrompt(obj, pos)
     local p = obj:FindFirstChildWhichIsA("ProximityPrompt", true)
     if p then return p end
 
     local folder = Workspace:FindFirstChild("BahanCraft") or Workspace
-    local closestPrompt, bestDist = nil, 12
+    local closest, bestDist = nil, 15
     for _, desc in ipairs(folder:GetDescendants()) do
         if desc:IsA("ProximityPrompt") and desc.Parent and desc.Parent:IsA("BasePart") then
             local d = (desc.Parent.Position - pos).Magnitude
             if d < bestDist then
                 bestDist = d
-                closestPrompt = desc
+                closest = desc
             end
         end
     end
-    return closestPrompt
+    return closest
 end
 
-local function lockTarget(obj, startPos)
-    local exp = tick() + Config.CooldownSec
-    if obj then
-        LockedInstances[obj] = exp
-    end
-    if startPos then
-        table.insert(LockedSpots, {pos = startPos, expire = exp})
-    end
-end
-
-local function isLocked(obj, pos)
-    local now = tick()
-    if obj and LockedInstances[obj] then
-        if now < LockedInstances[obj] then
-            return true
-        else
-            LockedInstances[obj] = nil
-        end
-    end
-    if pos then
-        for i = #LockedSpots, 1, -1 do
-            local s = LockedSpots[i]
-            if now > s.expire then
-                table.remove(LockedSpots, i)
-            elseif (pos - s.pos).Magnitude < 6 then
-                return true
-            end
-        end
-    end
-    return false
-end
-
-local function isTargetAvailable(obj, expectedPos)
-    if not obj or not obj.Parent then return false end
-
-    local curPos = getObjCurrentPos(obj)
-    if not curPos or curPos.Y < -50 then return false end
-    if expectedPos and (curPos - expectedPos).Magnitude > 10 then
-        return false
-    end
-
-    local prompt = findNearbyPrompt(obj, curPos)
-    if prompt and not prompt.Enabled then return false end
-
-    if obj:IsA("BasePart") then
-        return obj.Transparency < 0.85
-    elseif obj:IsA("Model") then
-        for _, d in ipairs(obj:GetDescendants()) do
-            if d:IsA("BasePart") and d.Transparency < 0.85 then
-                return true
-            end
-        end
-    end
-    return false
-end
-
--- Teleport tegak lurus di samping target dan menghadap ke arah target
-local function safeTeleport(char, root, hum, desiredPos, lookAtPos)
+local function stableTeleport(char, root, hum, desiredPos)
     hum.PlatformStand = false
     hum.Sit = false
-    hum.AutoRotate = true
-    root.AssemblyLinearVelocity = Vector3.zero
-    root.AssemblyAngularVelocity = Vector3.zero
 
     local rayParams = RaycastParams.new()
     rayParams.FilterDescendantsInstances = {char}
     rayParams.FilterType = Enum.RaycastFilterType.Exclude
 
-    local origin = desiredPos + Vector3.new(0, 8, 0)
-    local hit = Workspace:Raycast(origin, Vector3.new(0, -18, 0), rayParams)
+    local origin = desiredPos + Vector3.new(0, 12, 0)
+    local hit = Workspace:Raycast(origin, Vector3.new(0, -30, 0), rayParams)
     local finalPos = desiredPos
     if hit then
         finalPos = Vector3.new(desiredPos.X, hit.Position.Y + 3.0, desiredPos.Z)
     end
 
-    local flatTarget = Vector3.new(lookAtPos.X, finalPos.Y, lookAtPos.Z)
-    if (flatTarget - finalPos).Magnitude < 0.01 then
-        flatTarget = finalPos + Vector3.new(0, 0, -1)
-    end
-
-    root.CFrame = CFrame.lookAt(finalPos, flatTarget)
-    task.wait(0.05)
+    local _, yaw, _ = root.CFrame:ToEulerAnglesYXZ()
+    root.Anchored = true
     root.AssemblyLinearVelocity = Vector3.zero
     root.AssemblyAngularVelocity = Vector3.zero
-    hum:ChangeState(Enum.HumanoidStateType.GettingUp)
+    root.CFrame = CFrame.new(finalPos) * CFrame.Angles(0, yaw, 0)
+
+    task.wait(0.06)
+    root.AssemblyLinearVelocity = Vector3.zero
+    root.AssemblyAngularVelocity = Vector3.zero
+    root.Anchored = false
 end
 
--- Hitung titik samping: BatuBesar = 4 studs, lainnya (BatuSedang/Kecil & semua Pohon) = 2 studs
+-- BatuBesar = 6 studs, BatuSedang & BatuKecil = 4 studs, Pohon = 2 studs
 local function getTpPosition(obj, rootPos)
-    local pos = getObjCurrentPos(obj)
+    local pos = getObjPos(obj)
     if not pos then return nil, nil end
 
     local prompt = findNearbyPrompt(obj, pos)
@@ -194,10 +175,13 @@ local function getTpPosition(obj, rootPos)
         and prompt.Parent or nil
     local centerPos = anchor and anchor.Position or pos
 
-    -- Tentukan jarak samping sesuai jenis target
-    local sideOffset = (obj.Name == "BatuBesar") and 4 or 2
+    local sideOffset = 2
+    if obj.Name == "BatuBesar" then
+        sideOffset = 6
+    elseif obj.Name == "BatuSedang" or obj.Name == "BatuKecil" then
+        sideOffset = 4
+    end
 
-    -- Hitung radius tepi objek agar offset 4 / 2 studs tepat berada di samping luar objek
     local edgeRadius = 0
     if obj:IsA("Model") then
         local ok, _, sz = pcall(function() return obj:GetBoundingBox() end)
@@ -208,7 +192,6 @@ local function getTpPosition(obj, rootPos)
         edgeRadius = math.max(obj.Size.X, obj.Size.Z) / 2
     end
 
-    -- Arahkan titik teleport dari sisi terdekat avatar agar tidak menembus objek
     local dir = Vector3.new(rootPos.X - centerPos.X, 0, rootPos.Z - centerPos.Z)
     if dir.Magnitude < 0.05 then
         dir = Vector3.new(1, 0, 0)
@@ -219,7 +202,7 @@ local function getTpPosition(obj, rootPos)
     local totalDist = edgeRadius + sideOffset
     local tpPos = Vector3.new(
         centerPos.X + (dir.X * totalDist),
-        centerPos.Y + 1.5,
+        centerPos.Y + 2.0,
         centerPos.Z + (dir.Z * totalDist)
     )
     return tpPos, centerPos
@@ -228,9 +211,9 @@ end
 local function getNearest()
     local _, root = getCharParts()
     local folder = Workspace:FindFirstChild("BahanCraft")
-    if not root or not folder then return nil, nil end
+    if not root or not folder then return nil end
 
-    local best, bestPos, dist = nil, nil, math.huge
+    local best, dist = nil, math.huge
     for _, obj in ipairs(folder:GetDescendants()) do
         if Config.Selected[obj.Name]
             and (obj:IsA("Model") or obj:IsA("BasePart")) then
@@ -238,24 +221,19 @@ local function getNearest()
                 continue
             end
 
-            local pos = getObjCurrentPos(obj)
-            if not pos then continue end
-            if not InitialPosMap[obj] then
-                InitialPosMap[obj] = pos
-            end
-
-            local refPos = InitialPosMap[obj]
-            if not isLocked(obj, refPos) and isTargetAvailable(obj, refPos) then
-                local d = (root.Position - pos).Magnitude
-                if d < dist then
-                    dist = d
-                    best = obj
-                    bestPos = refPos
+            if not isNodeLocked(obj) and isNodeReady(obj) then
+                local pos = getObjPos(obj)
+                if pos then
+                    local d = (root.Position - pos).Magnitude
+                    if d < dist then
+                        dist = d
+                        best = obj
+                    end
                 end
             end
         end
     end
-    return best, bestPos
+    return best
 end
 local function triggerFarmAction(target, targetPos, tool)
     local prompt = findNearbyPrompt(target, targetPos)
@@ -401,8 +379,7 @@ StartBtn.MouseButton1Click:Connect(function()
         or Color3.fromRGB(190, 55, 55)
     StartBtn.Text = on and "AUTO FARMING: ON" or "AUTO FARMING: OFF"
     if on then
-        table.clear(LockedInstances)
-        table.clear(LockedSpots)
+        table.clear(LockedNodes)
     else
         Status.Text = "Status: Dimatikan"
     end
@@ -416,9 +393,9 @@ task.spawn(function()
 
         local ok, err = pcall(function()
             local char, root, hum = getCharParts()
-            local target, refPos = getNearest()
+            local target = getNearest()
             if not char or not root or not hum or not target then
-                Status.Text = "Status: Mencari target..."
+                Status.Text = "Status: Menunggu node tumbuh..."
                 return
             end
 
@@ -433,14 +410,13 @@ task.spawn(function()
 
             local tpPos, centerPos = getTpPosition(target, root.Position)
             if not tpPos or not centerPos then
-                lockTarget(target, refPos)
+                lockNode(target)
                 return
             end
 
             Status.Text = "Status: Teleport ke " .. target.Name
-            safeTeleport(char, root, hum, tpPos, centerPos)
+            stableTeleport(char, root, hum, tpPos)
 
-            -- Pastikan alat terbaik terpasang dan beri jeda 0.5 detik sebelum tekan E
             tool = equipBest(isBatu)
             if not tool then return end
 
@@ -450,16 +426,18 @@ task.spawn(function()
             Status.Text = "Status: Farming " .. target.Name
             triggerFarmAction(target, centerPos, tool)
 
+            -- Tunggu sampai LocalTransparencyModifier menjadi 1 (tumbang/hancur)
             local t0 = tick()
-            while Config.AutoFarm and isTargetAvailable(target, refPos) do
-                if tick() - t0 > 18 then break end
-                task.wait(0.25)
+            while Config.AutoFarm and isNodeReady(target) do
+                if tick() - t0 > 25 then break end
+                task.wait(0.2)
             end
 
-            lockTarget(target, refPos)
+            -- Kunci sesuai durasi cooldown TambangConfig (60s / 180s / 300s)
+            lockNode(target)
 
             if Config.AutoFarm then
-                Status.Text = "Status: Selesai! Jeda 2 detik..."
+                Status.Text = "Status: Tumbang! Jeda 2 detik..."
                 task.wait(2)
             end
         end)
