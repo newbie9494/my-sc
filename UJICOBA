@@ -22,7 +22,6 @@ local Config = {
     }
 }
 
--- Cooldown sesuai TambangConfig (detik)
 local NodeCooldowns = {
     BatuKecil = 60, PohonKecil = 60,
     BatuSedang = 180, PohonSedang = 180,
@@ -70,37 +69,51 @@ local function equipBest(isBatu)
     return nil
 end
 
-local function getObjPos(obj)
+-- Ambil part visual utama (terbesar) dari model agar tidak terkecoh hitbox transparan
+local function getMainPart(obj)
     if not obj or not obj.Parent then return nil end
-    if obj:IsA("BasePart") then return obj.Position end
+    if obj:IsA("BasePart") then return obj end
     if obj:IsA("Model") then
-        local ok, cf = pcall(function() return obj:GetBoundingBox() end)
-        if ok and cf then return cf.Position end
-        local p = obj.PrimaryPart or obj:FindFirstChildWhichIsA("BasePart", true)
-        if p then return p.Position end
+        local biggest, maxVol = nil, 0
+        for _, d in ipairs(obj:GetDescendants()) do
+            if d:IsA("BasePart") and d.Name ~= "HumanoidRootPart" then
+                local vol = d.Size.X * d.Size.Y * d.Size.Z
+                if vol > maxVol then
+                    maxVol = vol
+                    biggest = d
+                end
+            end
+        end
+        return biggest or obj.PrimaryPart or obj:FindFirstChildWhichIsA("BasePart", true)
     end
     return nil
 end
 
--- Deteksi utama berdasarkan TambangController (LocalTransparencyModifier = 1 saat tumbang)
-local function isNodeReady(obj)
-    if not obj or not obj.Parent then return false end
-
-    if obj:IsA("BasePart") then
-        return obj.Transparency < 0.9 and obj.LocalTransparencyModifier < 0.9
-    elseif obj:IsA("Model") then
-        local hasPart = false
-        for _, d in ipairs(obj:GetDescendants()) do
-            if d:IsA("BasePart") then
-                hasPart = true
-                if d.Transparency >= 0.9 or d.LocalTransparencyModifier >= 0.9 then
-                    return false
-                end
-            end
-        end
-        return hasPart
+local function getObjPos(obj)
+    local main = getMainPart(obj)
+    if main then return main.Position end
+    if obj:IsA("Model") then
+        local ok, cf = pcall(function() return obj:GetBoundingBox() end)
+        if ok and cf then return cf.Position end
     end
-    return false
+    return nil
+end
+
+-- Cek apakah part visual utama masih terlihat (belum LocalTransparencyModifier = 1)
+local function isNodeReady(obj)
+    local main = getMainPart(obj)
+    if not main or not main.Parent then return false end
+
+    if main.Transparency >= 0.85 or main.LocalTransparencyModifier >= 0.85 then
+        return false
+    end
+
+    local prompt = obj:FindFirstChildWhichIsA("ProximityPrompt", true)
+    if prompt and not prompt.Enabled then
+        return false
+    end
+
+    return true
 end
 
 local function lockNode(obj)
@@ -112,7 +125,6 @@ end
 local function isNodeLocked(obj)
     local exp = LockedNodes[obj]
     if not exp then return false end
-    -- Jika waktu cooldown habis ATAU node sudah terlihat tumbuh kembali, buka kunci
     if tick() >= exp then
         LockedNodes[obj] = nil
         return false
@@ -388,14 +400,14 @@ end)
 -- LOOP UTAMA
 task.spawn(function()
     while true do
-        task.wait(0.2)
+        task.wait(0.15)
         if not Config.AutoFarm then continue end
 
         local ok, err = pcall(function()
             local char, root, hum = getCharParts()
             local target = getNearest()
             if not char or not root or not hum or not target then
-                Status.Text = "Status: Menunggu node tumbuh..."
+                Status.Text = "Status: Mencari target..."
                 return
             end
 
@@ -424,20 +436,28 @@ task.spawn(function()
             task.wait(Config.PreInteractDelay)
 
             Status.Text = "Status: Farming " .. target.Name
+            local mainPart = getMainPart(target)
+            local startCFrame = mainPart and mainPart.CFrame
+
             triggerFarmAction(target, centerPos, tool)
 
-            -- Tunggu sampai LocalTransparencyModifier menjadi 1 (tumbang/hancur)
+            -- Pantau cepat (0.1s) perubahan transparansi, animasi roboh, atau batas 8 detik
             local t0 = tick()
             while Config.AutoFarm and isNodeReady(target) do
-                if tick() - t0 > 25 then break end
-                task.wait(0.2)
+                if tick() - t0 > 8 then break end
+                if mainPart and startCFrame then
+                    -- Jika pohon mulai animasi roboh (rotasi/posisi berubah), langsung anggap selesai
+                    if (mainPart.Position - startCFrame.Position).Magnitude > 1.5 then
+                        break
+                    end
+                end
+                task.wait(0.1)
             end
 
-            -- Kunci sesuai durasi cooldown TambangConfig (60s / 180s / 300s)
             lockNode(target)
 
             if Config.AutoFarm then
-                Status.Text = "Status: Tumbang! Jeda 2 detik..."
+                Status.Text = "Status: Selesai! Jeda 2 detik..."
                 task.wait(2)
             end
         end)
