@@ -24,7 +24,6 @@ local Config = {
     PreInteractDelay = 0.2,
     PostFarmDelay = 0.45,
     MaxWaitSeconds = 28,
-    WalkInsteadOfTpDist = 18,
     Selected = {
         BatuBesar = false, BatuSedang = false, BatuKecil = false,
         PohonBesar = false, PohonSedang = false, PohonKecil = false
@@ -48,54 +47,53 @@ local Targets = {
 
 local autoMiningActive = false
 local activeMiningNodeId = nil
+local activeNodeFelled = false
 local fxConn = nil
 
--- Cari TambangFx via RemoteRegistry atau atribut LID (karena nama folder & remote diacak server)
-local function findTambangFx()
-    local ok, remote = pcall(function()
-        local rrMod = ReplicatedStorage:WaitForChild("RemoteRegistry", 3)
-        local rr = rrMod and require(rrMod)
-        local folder = rr and rr.folder and rr.folder("Remotes")
-        if not folder and rr and rr.wadah then
-            folder = rr.wadah("Remotes")
+-- Cari RemoteEvent TambangFx langsung lewat atribut LID (tanpa require RemoteRegistry)
+local function bindTambangFx(remote)
+    if fxConn or not remote or not remote:IsA("RemoteEvent") then return end
+    fxConn = remote.OnClientEvent:Connect(function(args)
+        if env._AlitFarmRunId ~= RUN_ID then
+            if fxConn then fxConn:Disconnect() end
+            return
         end
-        return folder and folder:WaitForChild("TambangFx", 3)
-    end)
-    if ok and remote and remote:IsA("RemoteEvent") then
-        return remote
-    end
+        if type(args) ~= "table" then return end
 
-    for _, d in ipairs(ReplicatedStorage:GetDescendants()) do
-        if d:IsA("RemoteEvent") and (d.Name == "TambangFx" or d:GetAttribute("LID") == "TambangFx") then
-            return d
+        if args.fx == "auto" and args.pemukulId == LP.UserId then
+            autoMiningActive = (args.aktif == true)
+        elseif (args.fx == "tumbang" or args.fx == "hadiah") and args.nodeId ~= nil then
+            FelledNodeIds[args.nodeId] = tick() + 300
+            if activeMiningNodeId == args.nodeId then
+                autoMiningActive = false
+                activeNodeFelled = true
+            end
+        elseif args.fx == "tumbuh" and args.nodeId ~= nil then
+            FelledNodeIds[args.nodeId] = nil
         end
-    end
-    return nil
+    end)
 end
 
-task.spawn(function()
-    local tambangFx = findTambangFx()
-    if tambangFx then
-        fxConn = tambangFx.OnClientEvent:Connect(function(args)
-            if env._AlitFarmRunId ~= RUN_ID then
-                if fxConn then fxConn:Disconnect() end
-                return
-            end
-            if type(args) ~= "table" then return end
-
-            if args.fx == "auto" and args.pemukulId == LP.UserId then
-                autoMiningActive = (args.aktif == true)
-            elseif (args.fx == "tumbang" or args.fx == "hadiah") and args.nodeId ~= nil then
-                FelledNodeIds[args.nodeId] = tick() + 300
-                if activeMiningNodeId == args.nodeId then
-                    autoMiningActive = false
-                end
-            elseif args.fx == "tumbuh" and args.nodeId ~= nil then
-                FelledNodeIds[args.nodeId] = nil
-            end
-        end)
+for _, d in ipairs(ReplicatedStorage:GetDescendants()) do
+    if d:IsA("RemoteEvent") and (d.Name == "TambangFx" or d:GetAttribute("LID") == "TambangFx") then
+        bindTambangFx(d)
+        break
     end
-end)
+end
+
+if not fxConn then
+    local descConn
+    descConn = ReplicatedStorage.DescendantAdded:Connect(function(d)
+        if env._AlitFarmRunId ~= RUN_ID then
+            descConn:Disconnect()
+            return
+        end
+        if d:IsA("RemoteEvent") and (d.Name == "TambangFx" or d:GetAttribute("LID") == "TambangFx") then
+            bindTambangFx(d)
+            descConn:Disconnect()
+        end
+    end)
+end
 
 local function getCharParts()
     local char = LP.Character
@@ -281,38 +279,6 @@ local function getOrientedBoxHalfExtent(part, dir)
     )
 end
 
-local function getBestCardinalDir(part, fromPos, centerPos)
-    local toPlayer = Vector3.new(fromPos.X - centerPos.X, 0, fromPos.Z - centerPos.Z)
-    if toPlayer.Magnitude < 0.05 then
-        toPlayer = Vector3.new(1, 0, 0)
-    else
-        toPlayer = toPlayer.Unit
-    end
-
-    local axes = {
-        part.CFrame.RightVector,
-        -part.CFrame.RightVector,
-        part.CFrame.UpVector,
-        -part.CFrame.UpVector,
-        part.CFrame.LookVector,
-        -part.CFrame.LookVector
-    }
-
-    local bestDir, bestDot = toPlayer, -2
-    for _, v in ipairs(axes) do
-        local h = Vector3.new(v.X, 0, v.Z)
-        if h.Magnitude > 0.5 then
-            h = h.Unit
-            local d = h:Dot(toPlayer)
-            if d > bestDot then
-                bestDot = d
-                bestDir = h
-            end
-        end
-    end
-    return bestDir
-end
-
 local function setNodeCollisionTemp(obj, state)
     local saved = {}
     for _, d in ipairs(obj:GetDescendants()) do
@@ -333,57 +299,6 @@ local function restoreNodeCollision(saved)
     end
 end
 
-local function getTpPosition(obj, rootPos)
-    local prompt = findNodePrompt(obj)
-    local promptPos = getPromptWorldPos(obj, prompt)
-    local main = getMainPart(obj)
-    if not promptPos or not main then return nil, nil, false end
-
-    local maxDist = (prompt and prompt.MaxActivationDistance) or 9
-    local isBatu = string.find(obj.Name, "Batu") ~= nil
-    local anchorPos = main.Position
-
-    local dir = getBestCardinalDir(main, rootPos, anchorPos)
-    local faceHalfExtent = getOrientedBoxHalfExtent(main, dir)
-    local needNoCollide = false
-    local tpXZ
-
-    if isBatu then
-        -- Raycast dari luar menuju pusat batu untuk mendapatkan permukaan luar batu yang presisi
-        local surfaceDist = faceHalfExtent
-        local rp = RaycastParams.new()
-        rp.FilterDescendantsInstances = {obj}
-        rp.FilterType = Enum.RaycastFilterType.Include
-        local rayStart = anchorPos + dir * 30
-        local hit = Workspace:Raycast(rayStart, -dir * 35, rp)
-        if hit then
-            local dFlat = (Vector3.new(hit.Position.X, 0, hit.Position.Z) - Vector3.new(anchorPos.X, 0, anchorPos.Z)).Magnitude
-            surfaceDist = math.max(surfaceDist, dFlat)
-        end
-
-        -- Selalu berdiri di samping batu (minimal +3.2 stud di luar permukaan batu, tidak pernah di dalam)
-        local standDist = surfaceDist + 3.2
-        tpXZ = anchorPos + dir * standDist
-
-        -- Verifikasi tambahan di ruang lokal part agar benar-benar di luar bounding box batu
-        local localPt = main.CFrame:PointToObjectSpace(Vector3.new(tpXZ.X, anchorPos.Y, tpXZ.Z))
-        if math.abs(localPt.X) < (main.Size.X * 0.5 + 1.8)
-            and math.abs(localPt.Y) < (main.Size.Y * 0.5 + 1.8)
-            and math.abs(localPt.Z) < (main.Size.Z * 0.5 + 1.8) then
-            tpXZ = tpXZ + dir * 2.5
-        end
-    else
-        local desiredDist = math.clamp(maxDist - 3, 4, 6.2)
-        if faceHalfExtent + 2.0 > maxDist - 0.8 then
-            needNoCollide = true
-        end
-        tpXZ = promptPos + dir * desiredDist
-    end
-
-    local tpPos = Vector3.new(tpXZ.X, promptPos.Y, tpXZ.Z)
-    return tpPos, promptPos, needNoCollide
-end
-
 local function groundAt(char, hum, root, desiredPos)
     local folder = Workspace:FindFirstChild("BahanCraft")
     local rayParams = RaycastParams.new()
@@ -393,18 +308,109 @@ local function groundAt(char, hum, root, desiredPos)
     local origin = Vector3.new(desiredPos.X, desiredPos.Y + 35, desiredPos.Z)
     local hit = Workspace:Raycast(origin, Vector3.new(0, -100, 0), rayParams)
     if hit then
-        local hipOffset = (hum.HipHeight > 0 and (hum.HipHeight + root.Size.Y * 0.5) or 3.0) + 0.25
-        return Vector3.new(desiredPos.X, hit.Position.Y + hipOffset, desiredPos.Z)
+        local hipOffset = (hum.HipHeight > 0 and (hum.HipHeight + root.Size.Y * 0.5) or 3.0) + 0.3
+        return Vector3.new(desiredPos.X, hit.Position.Y + hipOffset, desiredPos.Z), true
     end
-    return Vector3.new(desiredPos.X, desiredPos.Y + 3.2, desiredPos.Z)
+    return Vector3.new(desiredPos.X, desiredPos.Y + 3.2, desiredPos.Z), false
 end
 
-local function placeUpright(char, root, hum, pos, lookTargetPos)
+-- Uji semua sisi permukaan batu/pohon dan pilih sisi yang 0 overlap dengan part lain
+local function getTpPosition(obj, char, hum, root)
+    local prompt = findNodePrompt(obj)
+    local promptPos = getPromptWorldPos(obj, prompt)
+    local main = getMainPart(obj)
+    if not promptPos or not main then return nil, nil, false end
+
+    local folder = Workspace:FindFirstChild("BahanCraft")
+    local maxDist = (prompt and prompt.MaxActivationDistance) or 9
+    local isBatu = string.find(obj.Name, "Batu") ~= nil
+
+    local candidates = {}
+    local rawAxes = {
+        main.CFrame.RightVector, -main.CFrame.RightVector,
+        main.CFrame.UpVector, -main.CFrame.UpVector,
+        main.CFrame.LookVector, -main.CFrame.LookVector
+    }
+    for _, v in ipairs(rawAxes) do
+        local h = Vector3.new(v.X, 0, v.Z)
+        if h.Magnitude > 0.5 then
+            table.insert(candidates, h.Unit)
+        end
+    end
+    for _, v in ipairs({Vector3.new(1, 0, 0), Vector3.new(-1, 0, 0), Vector3.new(0, 0, 1), Vector3.new(0, 0, -1)}) do
+        table.insert(candidates, v)
+    end
+
+    local op = OverlapParams.new()
+    op.FilterDescendantsInstances = folder and {folder} or {}
+    op.FilterType = Enum.RaycastFilterType.Include
+
+    local bestPos, bestOverlap = nil, math.huge
+    local bestDistToPlayer = math.huge
+    local needNoCollide = not isBatu
+
+    for _, dir in ipairs(candidates) do
+        local half = getOrientedBoxHalfExtent(main, dir)
+        local standXZ
+
+        if isBatu then
+            local standDist = half + 3.0
+            if standDist > maxDist - 0.5 then
+                standDist = math.max(half + 2.2, maxDist - 0.5)
+            end
+            standXZ = main.Position + dir * standDist
+        else
+            local standDist = math.clamp(maxDist - 3, 4, 6.2)
+            standXZ = promptPos + dir * standDist
+        end
+
+        local finalPos = groundAt(char, hum, root, Vector3.new(standXZ.X, promptPos.Y, standXZ.Z))
+        local distP = (finalPos - promptPos).Magnitude
+        if distP <= maxDist then
+            local hits = Workspace:GetPartBoundsInBox(CFrame.new(finalPos), Vector3.new(2.4, 4.5, 2.4), op)
+            local overlapCount = #hits
+            local distPlayer = (finalPos - root.Position).Magnitude
+            if overlapCount < bestOverlap or (overlapCount == bestOverlap and distPlayer < bestDistToPlayer) then
+                bestOverlap = overlapCount
+                bestDistToPlayer = distPlayer
+                bestPos = finalPos
+            end
+        end
+    end
+
+    if not bestPos then
+        local fallbackXZ = promptPos + Vector3.new(0, 0, math.min(6, maxDist - 1.5))
+        bestPos = groundAt(char, hum, root, fallbackXZ)
+        needNoCollide = true
+    elseif isBatu and bestOverlap > 0 then
+        needNoCollide = true
+    end
+
+    return bestPos, promptPos, needNoCollide
+end
+
+local function placeUpright(char, root, hum, targetPos, lookTargetPos)
     stabilizeHumanoid(char, hum)
-    local flatLook = Vector3.new(lookTargetPos.X, pos.Y, lookTargetPos.Z)
-    local cf = (flatLook - pos).Magnitude > 0.05
-        and CFrame.lookAt(pos, flatLook)
-        or CFrame.new(pos)
+
+    -- Jika tanah belum ter-stream (StreamingEnabled), minta stream & tunggu sebentar
+    local finalPos, hasGround = groundAt(char, hum, root, targetPos)
+    if not hasGround then
+        root.Anchored = true
+        pcall(function()
+            LP:RequestStreamAroundAsync(targetPos)
+        end)
+        local deadline = tick() + 1.2
+        while tick() < deadline do
+            finalPos, hasGround = groundAt(char, hum, root, targetPos)
+            if hasGround then break end
+            task.wait(0.05)
+        end
+    end
+
+    local flatLook = Vector3.new(lookTargetPos.X, finalPos.Y, lookTargetPos.Z)
+    local cf = (flatLook - finalPos).Magnitude > 0.05
+        and CFrame.lookAt(finalPos, flatLook)
+        or CFrame.new(finalPos)
 
     root.Anchored = false
     root.CFrame = cf
@@ -413,43 +419,12 @@ local function placeUpright(char, root, hum, pos, lookTargetPos)
         hum:ChangeState(Enum.HumanoidStateType.Running)
     end)
 
-    -- Pastikan frame fisika berikutnya tidak memutarbalikkan karakter
     RunService.Heartbeat:Wait()
     if root and root.Parent and hum and hum.Parent then
         local curPos = root.Position
         local flat = Vector3.new(lookTargetPos.X, curPos.Y, lookTargetPos.Z)
         if (flat - curPos).Magnitude > 0.05 then
             root.CFrame = CFrame.lookAt(curPos, flat)
-        end
-        stabilizeHumanoid(char, hum)
-    end
-end
-
-local function moveToTarget(char, root, hum, desiredPos, lookTargetPos)
-    local finalPos = groundAt(char, hum, root, desiredPos)
-    local dist = (root.Position - finalPos).Magnitude
-
-    if dist < Config.WalkInsteadOfTpDist and dist > 2.5 then
-        stabilizeHumanoid(char, hum)
-        hum:MoveTo(finalPos)
-        local tWalk = tick()
-        while Config.AutoFarm and env._AlitFarmRunId == RUN_ID do
-            if (root.Position - finalPos).Magnitude <= 3.5 then
-                break
-            end
-            if tick() - tWalk > 1.6 then
-                break
-            end
-            task.wait(0.08)
-        end
-    end
-
-    if (root.Position - finalPos).Magnitude > 3.5 then
-        placeUpright(char, root, hum, finalPos, lookTargetPos)
-    else
-        local flatLook = Vector3.new(lookTargetPos.X, root.Position.Y, lookTargetPos.Z)
-        if (flatLook - root.Position).Magnitude > 0.05 then
-            root.CFrame = CFrame.lookAt(root.Position, flatLook)
         end
         stabilizeHumanoid(char, hum)
     end
@@ -640,6 +615,7 @@ StartBtn.MouseButton1Click:Connect(function()
     else
         autoMiningActive = false
         activeMiningNodeId = nil
+        activeNodeFelled = false
         Status.Text = "Status: Dimatikan"
     end
 end)
@@ -678,9 +654,9 @@ task.spawn(function()
                 return
             end
 
-            local tpPos, centerPos, needNoCollide = getTpPosition(target, root.Position)
+            local tpPos, centerPos, needNoCollide = getTpPosition(target, char, hum, root)
             if not tpPos or not centerPos then
-                lockNode(target, 60)
+                lockNode(target, 120)
                 return
             end
 
@@ -689,7 +665,7 @@ task.spawn(function()
             end
 
             Status.Text = "Status: Ke " .. target.Name .. tag
-            moveToTarget(char, root, hum, tpPos, centerPos)
+            placeUpright(char, root, hum, tpPos, centerPos)
             task.wait(Config.PreInteractDelay)
 
             if not Config.AutoFarm or env._AlitFarmRunId ~= RUN_ID then
@@ -708,11 +684,12 @@ task.spawn(function()
             end
 
             autoMiningActive = false
+            activeNodeFelled = false
             activeMiningNodeId = nodeId
             Status.Text = "Status: Farming " .. target.Name .. tag
 
             if not triggerFarmAction(target, false) then
-                lockNode(target, 60)
+                lockNode(target, 120)
                 return
             end
 
@@ -720,9 +697,9 @@ task.spawn(function()
             local triedFallbackKey = false
             local prompt = findNodePrompt(target)
             local maxPromptDist = (prompt and prompt.MaxActivationDistance) or 9
-            local repelledCount = 0
+            local nudged = false
 
-            while Config.AutoFarm and env._AlitFarmRunId == RUN_ID and isNodeReady(target) do
+            while Config.AutoFarm and env._AlitFarmRunId == RUN_ID and not activeNodeFelled and isNodeReady(target) do
                 local elapsed = tick() - t0
                 if elapsed > Config.MaxWaitSeconds then
                     break
@@ -733,9 +710,9 @@ task.spawn(function()
                     break
                 end
 
-                if (r.Position - centerPos).Magnitude > (maxPromptDist + 4) and repelledCount < 1 then
-                    repelledCount += 1
-                    moveToTarget(c, r, h, tpPos, centerPos)
+                if not nudged and (r.Position - centerPos).Magnitude > (maxPromptDist + 2) then
+                    nudged = true
+                    placeUpright(c, r, h, tpPos, centerPos)
                 end
 
                 if tool.Parent ~= c then
@@ -751,10 +728,12 @@ task.spawn(function()
                 task.wait(0.15)
             end
 
+            local finished = activeNodeFelled or not isNodeReady(target)
             activeMiningNodeId = nil
             autoMiningActive = false
+            activeNodeFelled = false
 
-            if not isNodeReady(target) then
+            if finished then
                 lockNode(target)
                 if nodeId ~= nil and not FelledNodeIds[nodeId] then
                     FelledNodeIds[nodeId] = tick() + (NodeCooldowns[target.Name] or 60)
@@ -764,7 +743,7 @@ task.spawn(function()
                     task.wait(Config.PostFarmDelay)
                 end
             else
-                lockNode(target, 60)
+                lockNode(target, 120)
             end
         end)
 
@@ -773,8 +752,9 @@ task.spawn(function()
         if not ok then
             activeMiningNodeId = nil
             autoMiningActive = false
+            activeNodeFelled = false
             if currentTarget then
-                lockNode(currentTarget, 60)
+                lockNode(currentTarget, 120)
             end
             Status.Text = "Status: Reset siklus..."
             warn("[ALIT HUB] Error:", err)
