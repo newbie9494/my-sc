@@ -1,11 +1,11 @@
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 local VIM = game:GetService("VirtualInputManager")
 local CoreGui = game:GetService("CoreGui")
 local LP = Players.LocalPlayer
 
--- Hentikan loop lama jika script di-execute ulang
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 local RUN_ID = tick() .. "_" .. math.random(1000, 9999)
 env._AlitFarmRunId = RUN_ID
@@ -23,7 +23,7 @@ local Config = {
     AutoFarm = false,
     PreInteractDelay = 0.2,
     PostFarmDelay = 0.45,
-    MaxWaitSeconds = 25,
+    MaxWaitSeconds = 28,
     WalkInsteadOfTpDist = 18,
     Selected = {
         BatuBesar = false, BatuSedang = false, BatuKecil = false,
@@ -47,12 +47,35 @@ local Targets = {
 }
 
 local autoMiningActive = false
+local activeMiningNodeId = nil
 local fxConn = nil
 
+-- Cari TambangFx via RemoteRegistry atau atribut LID (karena nama folder & remote diacak server)
+local function findTambangFx()
+    local ok, remote = pcall(function()
+        local rrMod = ReplicatedStorage:WaitForChild("RemoteRegistry", 3)
+        local rr = rrMod and require(rrMod)
+        local folder = rr and rr.folder and rr.folder("Remotes")
+        if not folder and rr and rr.wadah then
+            folder = rr.wadah("Remotes")
+        end
+        return folder and folder:WaitForChild("TambangFx", 3)
+    end)
+    if ok and remote and remote:IsA("RemoteEvent") then
+        return remote
+    end
+
+    for _, d in ipairs(ReplicatedStorage:GetDescendants()) do
+        if d:IsA("RemoteEvent") and (d.Name == "TambangFx" or d:GetAttribute("LID") == "TambangFx") then
+            return d
+        end
+    end
+    return nil
+end
+
 task.spawn(function()
-    local remotes = ReplicatedStorage:FindFirstChild("Remotes") or ReplicatedStorage:WaitForChild("Remotes", 5)
-    local tambangFx = remotes and (remotes:FindFirstChild("TambangFx") or remotes:WaitForChild("TambangFx", 5))
-    if tambangFx and tambangFx:IsA("RemoteEvent") then
+    local tambangFx = findTambangFx()
+    if tambangFx then
         fxConn = tambangFx.OnClientEvent:Connect(function(args)
             if env._AlitFarmRunId ~= RUN_ID then
                 if fxConn then fxConn:Disconnect() end
@@ -62,8 +85,11 @@ task.spawn(function()
 
             if args.fx == "auto" and args.pemukulId == LP.UserId then
                 autoMiningActive = (args.aktif == true)
-            elseif args.fx == "tumbang" and args.nodeId ~= nil then
+            elseif (args.fx == "tumbang" or args.fx == "hadiah") and args.nodeId ~= nil then
                 FelledNodeIds[args.nodeId] = tick() + 300
+                if activeMiningNodeId == args.nodeId then
+                    autoMiningActive = false
+                end
             elseif args.fx == "tumbuh" and args.nodeId ~= nil then
                 FelledNodeIds[args.nodeId] = nil
             end
@@ -88,6 +114,7 @@ local function stabilizeHumanoid(char, hum)
     end)
     hum.PlatformStand = false
     hum.Sit = false
+    hum.AutoRotate = true
     for _, part in ipairs(char:GetDescendants()) do
         if part:IsA("BasePart") then
             part.AssemblyLinearVelocity = Vector3.zero
@@ -245,7 +272,6 @@ local function isNodeLocked(obj)
     return true
 end
 
--- Hitung setengah lebar Box part tepat pada arah vektor horizontal `dir`
 local function getOrientedBoxHalfExtent(part, dir)
     local localDir = part.CFrame:VectorToObjectSpace(dir)
     return 0.5 * (
@@ -255,7 +281,6 @@ local function getOrientedBoxHalfExtent(part, dir)
     )
 end
 
--- Pilih arah normal sisi kotak terdekat ke pemain agar jaraknya minimum (tidak kena sudut diagonal)
 local function getBestCardinalDir(part, fromPos, centerPos)
     local toPlayer = Vector3.new(fromPos.X - centerPos.X, 0, fromPos.Z - centerPos.Z)
     if toPlayer.Magnitude < 0.05 then
@@ -324,17 +349,30 @@ local function getTpPosition(obj, rootPos)
     local tpXZ
 
     if isBatu then
-        -- Berdiri di luar sisi kotak batu (clearance >= 2.6 stud) dan tetap dalam MaxActivationDistance
-        local desiredDist = faceHalfExtent + 2.6
-        local safeMax = math.max(4, maxDist - 0.8)
-        if desiredDist > safeMax then
-            -- Jika collider terlalu besar dibanding jarak prompt, cegah terpental dengan temp no-collide
-            needNoCollide = true
-            desiredDist = math.min(desiredDist, safeMax)
+        -- Raycast dari luar menuju pusat batu untuk mendapatkan permukaan luar batu yang presisi
+        local surfaceDist = faceHalfExtent
+        local rp = RaycastParams.new()
+        rp.FilterDescendantsInstances = {obj}
+        rp.FilterType = Enum.RaycastFilterType.Include
+        local rayStart = anchorPos + dir * 30
+        local hit = Workspace:Raycast(rayStart, -dir * 35, rp)
+        if hit then
+            local dFlat = (Vector3.new(hit.Position.X, 0, hit.Position.Z) - Vector3.new(anchorPos.X, 0, anchorPos.Z)).Magnitude
+            surfaceDist = math.max(surfaceDist, dFlat)
         end
-        tpXZ = anchorPos + dir * desiredDist
+
+        -- Selalu berdiri di samping batu (minimal +3.2 stud di luar permukaan batu, tidak pernah di dalam)
+        local standDist = surfaceDist + 3.2
+        tpXZ = anchorPos + dir * standDist
+
+        -- Verifikasi tambahan di ruang lokal part agar benar-benar di luar bounding box batu
+        local localPt = main.CFrame:PointToObjectSpace(Vector3.new(tpXZ.X, anchorPos.Y, tpXZ.Z))
+        if math.abs(localPt.X) < (main.Size.X * 0.5 + 1.8)
+            and math.abs(localPt.Y) < (main.Size.Y * 0.5 + 1.8)
+            and math.abs(localPt.Z) < (main.Size.Z * 0.5 + 1.8) then
+            tpXZ = tpXZ + dir * 2.5
+        end
     else
-        -- Pohon memiliki Box Batang besar: posisikan dekat TebangPromptAtt dan matikan collide sementara jika perlu
         local desiredDist = math.clamp(maxDist - 3, 4, 6.2)
         if faceHalfExtent + 2.0 > maxDist - 0.8 then
             needNoCollide = true
@@ -355,17 +393,42 @@ local function groundAt(char, hum, root, desiredPos)
     local origin = Vector3.new(desiredPos.X, desiredPos.Y + 35, desiredPos.Z)
     local hit = Workspace:Raycast(origin, Vector3.new(0, -100, 0), rayParams)
     if hit then
-        local hipOffset = (hum.HipHeight > 0 and (hum.HipHeight + root.Size.Y * 0.5) or 3.0) + 0.2
+        local hipOffset = (hum.HipHeight > 0 and (hum.HipHeight + root.Size.Y * 0.5) or 3.0) + 0.25
         return Vector3.new(desiredPos.X, hit.Position.Y + hipOffset, desiredPos.Z)
     end
     return Vector3.new(desiredPos.X, desiredPos.Y + 3.2, desiredPos.Z)
+end
+
+local function placeUpright(char, root, hum, pos, lookTargetPos)
+    stabilizeHumanoid(char, hum)
+    local flatLook = Vector3.new(lookTargetPos.X, pos.Y, lookTargetPos.Z)
+    local cf = (flatLook - pos).Magnitude > 0.05
+        and CFrame.lookAt(pos, flatLook)
+        or CFrame.new(pos)
+
+    root.Anchored = false
+    root.CFrame = cf
+    stabilizeHumanoid(char, hum)
+    pcall(function()
+        hum:ChangeState(Enum.HumanoidStateType.Running)
+    end)
+
+    -- Pastikan frame fisika berikutnya tidak memutarbalikkan karakter
+    RunService.Heartbeat:Wait()
+    if root and root.Parent and hum and hum.Parent then
+        local curPos = root.Position
+        local flat = Vector3.new(lookTargetPos.X, curPos.Y, lookTargetPos.Z)
+        if (flat - curPos).Magnitude > 0.05 then
+            root.CFrame = CFrame.lookAt(curPos, flat)
+        end
+        stabilizeHumanoid(char, hum)
+    end
 end
 
 local function moveToTarget(char, root, hum, desiredPos, lookTargetPos)
     local finalPos = groundAt(char, hum, root, desiredPos)
     local dist = (root.Position - finalPos).Magnitude
 
-    -- Jika sangat dekat, berjalan normal agar tidak kaku
     if dist < Config.WalkInsteadOfTpDist and dist > 2.5 then
         stabilizeHumanoid(char, hum)
         hum:MoveTo(finalPos)
@@ -381,25 +444,14 @@ local function moveToTarget(char, root, hum, desiredPos, lookTargetPos)
         end
     end
 
-    -- Posisikan tegak menghadap target jika masih agak jauh
     if (root.Position - finalPos).Magnitude > 3.5 then
-        stabilizeHumanoid(char, hum)
-        local flatLook = Vector3.new(lookTargetPos.X, finalPos.Y, lookTargetPos.Z)
-        local cf = (flatLook - finalPos).Magnitude > 0.05
-            and CFrame.lookAt(finalPos, flatLook)
-            or CFrame.new(finalPos)
-        root.Anchored = false
-        root.CFrame = cf
-        stabilizeHumanoid(char, hum)
-        pcall(function()
-            hum:ChangeState(Enum.HumanoidStateType.GettingUp)
-        end)
+        placeUpright(char, root, hum, finalPos, lookTargetPos)
     else
-        -- Putar badan menghadap target
         local flatLook = Vector3.new(lookTargetPos.X, root.Position.Y, lookTargetPos.Z)
         if (flatLook - root.Position).Magnitude > 0.05 then
             root.CFrame = CFrame.lookAt(root.Position, flatLook)
         end
+        stabilizeHumanoid(char, hum)
     end
 end
 
@@ -587,6 +639,7 @@ StartBtn.MouseButton1Click:Connect(function()
         table.clear(LockedNodes)
     else
         autoMiningActive = false
+        activeMiningNodeId = nil
         Status.Text = "Status: Dimatikan"
     end
 end)
@@ -613,6 +666,8 @@ task.spawn(function()
                 return
             end
             currentTarget = target
+            local nodeId = target:GetAttribute("NodeId")
+            local tag = nodeId and (" #" .. tostring(nodeId)) or ""
 
             local isBatu = string.find(target.Name, "Batu") ~= nil
             local tool = equipBest(isBatu)
@@ -625,7 +680,7 @@ task.spawn(function()
 
             local tpPos, centerPos, needNoCollide = getTpPosition(target, root.Position)
             if not tpPos or not centerPos then
-                lockNode(target, 10)
+                lockNode(target, 60)
                 return
             end
 
@@ -633,7 +688,7 @@ task.spawn(function()
                 savedCollide = setNodeCollisionTemp(target, false)
             end
 
-            Status.Text = "Status: Ke " .. target.Name
+            Status.Text = "Status: Ke " .. target.Name .. tag
             moveToTarget(char, root, hum, tpPos, centerPos)
             task.wait(Config.PreInteractDelay)
 
@@ -648,14 +703,16 @@ task.spawn(function()
 
             tool = equipBest(isBatu)
             if not tool then
-                lockNode(target, 5)
+                lockNode(target, 15)
                 return
             end
 
             autoMiningActive = false
-            Status.Text = "Status: Farming " .. target.Name
+            activeMiningNodeId = nodeId
+            Status.Text = "Status: Farming " .. target.Name .. tag
+
             if not triggerFarmAction(target, false) then
-                lockNode(target, 10)
+                lockNode(target, 60)
                 return
             end
 
@@ -663,6 +720,7 @@ task.spawn(function()
             local triedFallbackKey = false
             local prompt = findNodePrompt(target)
             local maxPromptDist = (prompt and prompt.MaxActivationDistance) or 9
+            local repelledCount = 0
 
             while Config.AutoFarm and env._AlitFarmRunId == RUN_ID and isNodeReady(target) do
                 local elapsed = tick() - t0
@@ -675,7 +733,8 @@ task.spawn(function()
                     break
                 end
 
-                if (r.Position - centerPos).Magnitude > (maxPromptDist + 2) then
+                if (r.Position - centerPos).Magnitude > (maxPromptDist + 4) and repelledCount < 1 then
+                    repelledCount += 1
                     moveToTarget(c, r, h, tpPos, centerPos)
                 end
 
@@ -684,7 +743,6 @@ task.spawn(function()
                     if not tool then break end
                 end
 
-                -- Jika fireproximityprompt gagal menyalakan auto-ayun setelah 0.7s, fallback ke tahan E
                 if not triedFallbackKey and not autoMiningActive and elapsed >= 0.7 then
                     triedFallbackKey = true
                     triggerFarmAction(target, true)
@@ -693,22 +751,30 @@ task.spawn(function()
                 task.wait(0.15)
             end
 
+            activeMiningNodeId = nil
+            autoMiningActive = false
+
             if not isNodeReady(target) then
                 lockNode(target)
+                if nodeId ~= nil and not FelledNodeIds[nodeId] then
+                    FelledNodeIds[nodeId] = tick() + (NodeCooldowns[target.Name] or 60)
+                end
                 if Config.AutoFarm then
-                    Status.Text = "Status: Selesai! Pindah target..."
+                    Status.Text = "Status: Selesai" .. tag .. "! Pindah..."
                     task.wait(Config.PostFarmDelay)
                 end
             else
-                lockNode(target, 10)
+                lockNode(target, 60)
             end
         end)
 
         restoreNodeCollision(savedCollide)
 
         if not ok then
+            activeMiningNodeId = nil
+            autoMiningActive = false
             if currentTarget then
-                lockNode(currentTarget, 10)
+                lockNode(currentTarget, 60)
             end
             Status.Text = "Status: Reset siklus..."
             warn("[ALIT HUB] Error:", err)
