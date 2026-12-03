@@ -46,11 +46,46 @@ local function equipBestTool(isBatu)
     return false
 end
 
-local function getCFrame(obj)
-    if obj:IsA("BasePart") then return obj.CFrame end
-    if obj:IsA("Model") then
-        local p = obj.PrimaryPart or obj:FindFirstChildWhichIsA("BasePart", true)
-        return p and p.CFrame or nil
+-- Cek apakah target benar-benar masih aktif (belum hancur / tidak sedang respawn)
+local function isTargetAvailable(obj)
+    if not obj or not obj.Parent then return false end
+
+    local prompt = obj:FindFirstChildWhichIsA("ProximityPrompt", true)
+    if prompt and not prompt.Enabled then
+        return false
+    end
+
+    if obj:IsA("BasePart") then
+        return obj.Transparency < 0.95
+    elseif obj:IsA("Model") then
+        local hasVisiblePart = false
+        for _, desc in ipairs(obj:GetDescendants()) do
+            if desc:IsA("BasePart") and desc.Transparency < 0.95 then
+                hasVisiblePart = true
+                break
+            end
+        end
+        return hasVisiblePart
+    end
+    return false
+end
+
+-- Mendapatkan posisi teleport: 4 studs di atas batu, atau di samping pohon
+local function getTeleportCFrame(obj, isBatu)
+    if isBatu then
+        if obj:IsA("Model") then
+            local cf, size = obj:GetBoundingBox()
+            local topY = cf.Position.Y + (size.Y / 2)
+            return CFrame.new(cf.Position.X, topY + 4, cf.Position.Z)
+        elseif obj:IsA("BasePart") then
+            local topY = obj.Position.Y + (obj.Size.Y / 2)
+            return CFrame.new(obj.Position.X, topY + 4, obj.Position.Z)
+        end
+    else
+        local cf = obj:IsA("BasePart") and obj.CFrame or (obj:IsA("Model") and (obj.PrimaryPart and obj.PrimaryPart.CFrame or (obj:FindFirstChildWhichIsA("BasePart", true) and obj:FindFirstChildWhichIsA("BasePart", true).CFrame)))
+        if cf then
+            return cf * CFrame.new(0, 2, 3)
+        end
     end
     return nil
 end
@@ -62,10 +97,10 @@ local function getNearest()
 
     local best, dist = nil, math.huge
     for _, obj in ipairs(folder:GetChildren()) do
-        if Config.Selected[obj.Name] then
-            local cf = getCFrame(obj)
-            if cf then
-                local d = (root.Position - cf.Position).Magnitude
+        if Config.Selected[obj.Name] and isTargetAvailable(obj) then
+            local pos = obj:IsA("BasePart") and obj.Position or (obj:IsA("Model") and obj:GetBoundingBox().Position)
+            if pos then
+                local d = (root.Position - pos).Magnitude
                 if d < dist then
                     dist = d
                     best = obj
@@ -189,7 +224,7 @@ task.spawn(function()
         local root = getRoot()
         local target = getNearest()
         if not root or not target then
-            Status.Text = "Status: Mencari target..."
+            Status.Text = "Status: Mencari target aktif..."
             continue
         end
 
@@ -200,10 +235,10 @@ task.spawn(function()
             continue
         end
 
-        local cf = getCFrame(target)
-        if cf then
+        local tpCF = getTeleportCFrame(target, isBatu)
+        if tpCF then
             Status.Text = "Status: Teleport ke " .. target.Name
-            root.CFrame = cf * CFrame.new(0, 2, 3)
+            root.CFrame = tpCF
             task.wait(0.25)
             equipBestTool(isBatu)
 
@@ -213,8 +248,7 @@ task.spawn(function()
             VIM:SendKeyEvent(false, Enum.KeyCode.E, false, game)
 
             local t0 = tick()
-            while Config.AutoFarm and target and target.Parent ~= nil do
-                if target:IsA("BasePart") and target.Transparency >= 1 and not target.CanCollide then break end
+            while Config.AutoFarm and isTargetAvailable(target) do
                 if tick() - t0 > 25 then break end
                 task.wait(0.25)
             end
