@@ -1,5 +1,6 @@
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local VIM = game:GetService("VirtualInputManager")
 local CoreGui = game:GetService("CoreGui")
 local LP = Players.LocalPlayer
@@ -15,7 +16,9 @@ end)
 
 local Config = {
     AutoFarm = false,
-    PreInteractDelay = 0.5,
+    PreInteractDelay = 0.2,
+    PostFarmDelay = 0.5,
+    MaxWaitSeconds = 25,
     Selected = {
         BatuBesar = false, BatuSedang = false, BatuKecil = false,
         PohonBesar = false, PohonSedang = false, PohonKecil = false
@@ -36,6 +39,20 @@ local Targets = {
     "PohonBesar", "PohonSedang", "PohonKecil"
 }
 
+-- Pantau status auto-ayun dari remote TambangFx agar tidak double-trigger prompt
+local autoMiningActive = false
+task.spawn(function()
+    local remotes = ReplicatedStorage:FindFirstChild("Remotes") or ReplicatedStorage:WaitForChild("Remotes", 5)
+    local tambangFx = remotes and (remotes:FindFirstChild("TambangFx") or remotes:WaitForChild("TambangFx", 5))
+    if tambangFx and tambangFx:IsA("RemoteEvent") then
+        tambangFx.OnClientEvent:Connect(function(args)
+            if type(args) == "table" and args.fx == "auto" and args.pemukulId == LP.UserId then
+                autoMiningActive = (args.aktif == true)
+            end
+        end)
+    end
+end)
+
 local function getCharParts()
     local char = LP.Character
     local root = char and char:FindFirstChild("HumanoidRootPart")
@@ -46,37 +63,79 @@ local function getCharParts()
     return char, root, hum
 end
 
+local function matchToolName(tool, targetName)
+    if not tool or not tool:IsA("Tool") then return false end
+    if tool.Name == targetName then return true end
+    local attrName = tool:GetAttribute("ToolName")
+    if attrName and tostring(attrName) == targetName then return true end
+    return false
+end
+
 local function equipBest(isBatu)
     local char, _, hum = getCharParts()
     local bp = LP:FindFirstChild("Backpack")
     if not char or not bp or not hum then return nil end
 
-    for _, name in ipairs(isBatu and Pickaxes or Axes) do
-        local inChar = char:FindFirstChild(name)
-        if inChar and inChar:IsA("Tool") then return inChar end
+    local list = isBatu and Pickaxes or Axes
 
-        local inBp = bp:FindFirstChild(name)
-        if inBp and inBp:IsA("Tool") then
-            hum:EquipTool(inBp)
-            local deadline = tick() + 0.8
-            while tick() < deadline do
-                local eq = char:FindFirstChild(name)
-                if eq then return eq end
-                task.wait(0.05)
+    for _, name in ipairs(list) do
+        for _, item in ipairs(char:GetChildren()) do
+            if matchToolName(item, name) then
+                return item
+            end
+        end
+        for _, item in ipairs(bp:GetChildren()) do
+            if matchToolName(item, name) then
+                hum:EquipTool(item)
+                local deadline = tick() + 0.8
+                while tick() < deadline do
+                    if item.Parent == char then return item end
+                    task.wait(0.05)
+                end
             end
         end
     end
+
+    -- Fallback: cari tool apa saja yang punya atribut AlatTambang & cocok jenisnya
+    local keyword = isBatu and "beliung" or "kapak"
+    for _, container in ipairs({char, bp}) do
+        for _, item in ipairs(container:GetChildren()) do
+            if item:IsA("Tool") and item:GetAttribute("AlatTambang") then
+                local tName = string.lower(tostring(item:GetAttribute("ToolName") or item.Name))
+                local jenis = string.lower(tostring(item:GetAttribute("Jenis") or ""))
+                if (isBatu and jenis == "batu") or (not isBatu and jenis == "pohon") or string.find(tName, keyword, 1, true) then
+                    if item.Parent ~= char then
+                        hum:EquipTool(item)
+                        local deadline = tick() + 0.8
+                        while tick() < deadline do
+                            if item.Parent == char then return item end
+                            task.wait(0.05)
+                        end
+                    end
+                    return item
+                end
+            end
+        end
+    end
+
     return nil
 end
 
--- Ambil part visual utama (terbesar) dari model agar tidak terkecoh hitbox transparan
+-- Prioritaskan Batang / Batu agar tidak terkecoh part Daun
 local function getMainPart(obj)
     if not obj or not obj.Parent then return nil end
     if obj:IsA("BasePart") then return obj end
     if obj:IsA("Model") then
+        local preferred = obj:FindFirstChild("Batang", true) or obj:FindFirstChild("Batu", true)
+        if preferred and preferred:IsA("BasePart") then
+            return preferred
+        end
+        if obj.PrimaryPart and obj.PrimaryPart:IsA("BasePart") then
+            return obj.PrimaryPart
+        end
         local biggest, maxVol = nil, 0
         for _, d in ipairs(obj:GetDescendants()) do
-            if d:IsA("BasePart") and d.Name ~= "HumanoidRootPart" then
+            if d:IsA("BasePart") and d.Name ~= "HumanoidRootPart" and d.Name ~= "Daun" then
                 local vol = d.Size.X * d.Size.Y * d.Size.Z
                 if vol > maxVol then
                     maxVol = vol
@@ -84,23 +143,45 @@ local function getMainPart(obj)
                 end
             end
         end
-        return biggest or obj.PrimaryPart or obj:FindFirstChildWhichIsA("BasePart", true)
+        return biggest or obj:FindFirstChildWhichIsA("BasePart", true)
     end
     return nil
 end
 
-local function getObjPos(obj)
+local function findNodePrompt(obj)
+    if not obj or not obj.Parent then return nil end
+    return obj:FindFirstChild("TebangPrompt", true) or obj:FindFirstChildWhichIsA("ProximityPrompt", true)
+end
+
+-- Ambil posisi dari TebangPromptAtt (Attachment.WorldPosition) jika ada
+local function getPromptWorldPos(obj, prompt)
+    prompt = prompt or findNodePrompt(obj)
+    if prompt and prompt.Parent then
+        if prompt.Parent:IsA("Attachment") then
+            return prompt.Parent.WorldPosition
+        elseif prompt.Parent:IsA("BasePart") then
+            return prompt.Parent.Position
+        end
+    end
     local main = getMainPart(obj)
     if main then return main.Position end
     if obj:IsA("Model") then
-        local ok, cf = pcall(function() return obj:GetBoundingBox() end)
+        local ok, cf = pcall(function() return obj:GetPivot() end)
         if ok and cf then return cf.Position end
     end
     return nil
 end
 
--- Cek apakah part visual utama masih terlihat (belum LocalTransparencyModifier = 1)
+-- Cek lengkap: atribut Tumbang, ProximityPrompt.Enabled, dan transparansi
 local function isNodeReady(obj)
+    if not obj or not obj.Parent then return false end
+    if obj:GetAttribute("Tumbang") == true then return false end
+
+    local prompt = findNodePrompt(obj)
+    if not prompt or not prompt.Enabled then
+        return false
+    end
+
     local main = getMainPart(obj)
     if not main or not main.Parent then return false end
 
@@ -108,17 +189,12 @@ local function isNodeReady(obj)
         return false
     end
 
-    local prompt = obj:FindFirstChildWhichIsA("ProximityPrompt", true)
-    if prompt and not prompt.Enabled then
-        return false
-    end
-
     return true
 end
 
-local function lockNode(obj)
+local function lockNode(obj, customSeconds)
     if not obj then return end
-    local cd = NodeCooldowns[obj.Name] or 60
+    local cd = customSeconds or NodeCooldowns[obj.Name] or 60
     LockedNodes[obj] = tick() + cd
 end
 
@@ -132,76 +208,54 @@ local function isNodeLocked(obj)
     return true
 end
 
-local function findNearbyPrompt(obj, pos)
-    local p = obj:FindFirstChildWhichIsA("ProximityPrompt", true)
-    if p then return p end
-
-    local folder = Workspace:FindFirstChild("BahanCraft") or Workspace
-    local closest, bestDist = nil, 15
-    for _, desc in ipairs(folder:GetDescendants()) do
-        if desc:IsA("ProximityPrompt") and desc.Parent and desc.Parent:IsA("BasePart") then
-            local d = (desc.Parent.Position - pos).Magnitude
-            if d < bestDist then
-                bestDist = d
-                closest = desc
-            end
-        end
-    end
-    return closest
-end
-
-local function stableTeleport(char, root, hum, desiredPos)
+local function moveToTarget(char, root, hum, desiredPos, lookTargetPos)
     hum.PlatformStand = false
     hum.Sit = false
 
+    local folder = Workspace:FindFirstChild("BahanCraft")
     local rayParams = RaycastParams.new()
-    rayParams.FilterDescendantsInstances = {char}
+    rayParams.FilterDescendantsInstances = folder and {char, folder} or {char}
     rayParams.FilterType = Enum.RaycastFilterType.Exclude
 
-    local origin = desiredPos + Vector3.new(0, 12, 0)
-    local hit = Workspace:Raycast(origin, Vector3.new(0, -30, 0), rayParams)
+    local origin = Vector3.new(desiredPos.X, desiredPos.Y + 25, desiredPos.Z)
+    local hit = Workspace:Raycast(origin, Vector3.new(0, -80, 0), rayParams)
+
     local finalPos = desiredPos
     if hit then
-        finalPos = Vector3.new(desiredPos.X, hit.Position.Y + 3.0, desiredPos.Z)
+        local hipOffset = (hum.HipHeight > 0 and hum.HipHeight or 2) + (root.Size.Y * 0.5)
+        finalPos = Vector3.new(desiredPos.X, hit.Position.Y + hipOffset, desiredPos.Z)
     end
 
-    local _, yaw, _ = root.CFrame:ToEulerAnglesYXZ()
-    root.Anchored = true
-    root.AssemblyLinearVelocity = Vector3.zero
-    root.AssemblyAngularVelocity = Vector3.zero
-    root.CFrame = CFrame.new(finalPos) * CFrame.Angles(0, yaw, 0)
+    local faceTarget = Vector3.new(lookTargetPos.X, finalPos.Y, lookTargetPos.Z)
+    local targetCF = (faceTarget - finalPos).Magnitude > 0.05
+        and CFrame.lookAt(finalPos, faceTarget)
+        or CFrame.new(finalPos)
 
-    task.wait(0.06)
+    root.Anchored = false
     root.AssemblyLinearVelocity = Vector3.zero
     root.AssemblyAngularVelocity = Vector3.zero
-    root.Anchored = false
+    char:PivotTo(targetCF)
+    pcall(function()
+        hum:ChangeState(Enum.HumanoidStateType.Running)
+    end)
 end
 
--- BatuBesar = 6 studs, BatuSedang & BatuKecil = 4 studs, Pohon = 2 studs
 local function getTpPosition(obj, rootPos)
-    local pos = getObjPos(obj)
-    if not pos then return nil, nil end
+    local prompt = findNodePrompt(obj)
+    local centerPos = getPromptWorldPos(obj, prompt)
+    if not centerPos then return nil, nil end
 
-    local prompt = findNearbyPrompt(obj, pos)
-    local anchor = (prompt and prompt.Parent and prompt.Parent:IsA("BasePart"))
-        and prompt.Parent or nil
-    local centerPos = anchor and anchor.Position or pos
+    local maxDist = (prompt and prompt.MaxActivationDistance) or 9
+    local isBatu = string.find(obj.Name, "Batu") ~= nil
+    local standDist
 
-    local sideOffset = 2
-    if obj.Name == "BatuBesar" then
-        sideOffset = 6
-    elseif obj.Name == "BatuSedang" or obj.Name == "BatuKecil" then
-        sideOffset = 4
-    end
-
-    local edgeRadius = 0
-    if obj:IsA("Model") then
-        local ok, _, sz = pcall(function() return obj:GetBoundingBox() end)
-        if ok and sz then
-            edgeRadius = math.max(sz.X, sz.Z) / 2
-        end
-    elseif obj:IsA("BasePart") then
-        edgeRadius = math.max(obj.Size.X, obj.Size.Z) / 2
+    if isBatu then
+        local main = getMainPart(obj)
+        local partRadius = main and (math.max(main.Size.X, main.Size.Z) * 0.5) or 3
+        standDist = math.clamp(partRadius + 2.2, 4, math.max(4, maxDist - 1.5))
+    else
+        -- Pohon memiliki daun/batang besar; jaga tetap di dalam MaxActivationDistance (<= 9 stud) dari TebangPromptAtt
+        standDist = math.clamp(maxDist - 3, 4, 6.5)
     end
 
     local dir = Vector3.new(rootPos.X - centerPos.X, 0, rootPos.Z - centerPos.Z)
@@ -211,13 +265,22 @@ local function getTpPosition(obj, rootPos)
         dir = dir.Unit
     end
 
-    local totalDist = edgeRadius + sideOffset
     local tpPos = Vector3.new(
-        centerPos.X + (dir.X * totalDist),
-        centerPos.Y + 2.0,
-        centerPos.Z + (dir.Z * totalDist)
+        centerPos.X + (dir.X * standDist),
+        centerPos.Y,
+        centerPos.Z + (dir.Z * standDist)
     )
     return tpPos, centerPos
+end
+
+local function collectCandidateNodes(container, out)
+    for _, child in ipairs(container:GetChildren()) do
+        if Config.Selected[child.Name] and (child:IsA("Model") or child:IsA("BasePart")) then
+            table.insert(out, child)
+        elseif child:IsA("Folder") then
+            collectCandidateNodes(child, out)
+        end
+    end
 end
 
 local function getNearest()
@@ -225,54 +288,50 @@ local function getNearest()
     local folder = Workspace:FindFirstChild("BahanCraft")
     if not root or not folder then return nil end
 
-    local best, dist = nil, math.huge
-    for _, obj in ipairs(folder:GetDescendants()) do
-        if Config.Selected[obj.Name]
-            and (obj:IsA("Model") or obj:IsA("BasePart")) then
-            if obj.Parent and Config.Selected[obj.Parent.Name] then
-                continue
-            end
+    local candidates = {}
+    collectCandidateNodes(folder, candidates)
 
-            if not isNodeLocked(obj) and isNodeReady(obj) then
-                local pos = getObjPos(obj)
-                if pos then
-                    local d = (root.Position - pos).Magnitude
-                    if d < dist then
-                        dist = d
-                        best = obj
-                    end
+    local best, dist = nil, math.huge
+    for _, obj in ipairs(candidates) do
+        if not isNodeLocked(obj) and isNodeReady(obj) then
+            local pos = getPromptWorldPos(obj)
+            if pos then
+                local d = (root.Position - pos).Magnitude
+                if d < dist then
+                    dist = d
+                    best = obj
                 end
             end
         end
     end
     return best
 end
-local function triggerFarmAction(target, targetPos, tool)
-    local prompt = findNearbyPrompt(target, targetPos)
-    local holdDur = (prompt and prompt.HoldDuration and prompt.HoldDuration > 0)
-        and (prompt.HoldDuration + 0.15) or 0.6
 
-    if prompt then
+local function triggerFarmAction(target)
+    local prompt = findNodePrompt(target)
+    if not prompt or not prompt.Enabled then return false end
+
+    pcall(function()
+        prompt.RequiresLineOfSight = false
+    end)
+
+    -- Gunakan SATU metode saja agar tidak terjadi double-trigger yang membatalkan mode Otomatis
+    if typeof(fireproximityprompt) == "function" then
         pcall(function()
-            prompt.RequiresLineOfSight = false
-            prompt:InputHoldBegin()
+            fireproximityprompt(prompt)
         end)
+        return true
     end
 
+    local holdDur = (prompt.HoldDuration and prompt.HoldDuration > 0)
+        and (prompt.HoldDuration + 0.15) or 0.45
+
+    pcall(function() prompt:InputHoldBegin() end)
     VIM:SendKeyEvent(true, Enum.KeyCode.E, false, game)
     task.wait(holdDur)
     VIM:SendKeyEvent(false, Enum.KeyCode.E, false, game)
-
-    if prompt then
-        pcall(function() prompt:InputHoldEnd() end)
-        if typeof(fireproximityprompt) == "function" then
-            pcall(function() fireproximityprompt(prompt) end)
-        end
-    end
-
-    if tool and tool.Parent then
-        pcall(function() tool:Activate() end)
-    end
+    pcall(function() prompt:InputHoldEnd() end)
+    return true
 end
 
 -- UI SETUP
@@ -393,6 +452,7 @@ StartBtn.MouseButton1Click:Connect(function()
     if on then
         table.clear(LockedNodes)
     else
+        autoMiningActive = false
         Status.Text = "Status: Dimatikan"
     end
 end)
@@ -403,13 +463,20 @@ task.spawn(function()
         task.wait(0.15)
         if not Config.AutoFarm then continue end
 
+        local currentTarget = nil
         local ok, err = pcall(function()
             local char, root, hum = getCharParts()
+            if not char or not root or not hum then
+                Status.Text = "Status: Menunggu karakter..."
+                return
+            end
+
             local target = getNearest()
-            if not char or not root or not hum or not target then
+            if not target then
                 Status.Text = "Status: Mencari target..."
                 return
             end
+            currentTarget = target
 
             local isBatu = string.find(target.Name, "Batu") ~= nil
             local tool = equipBest(isBatu)
@@ -422,50 +489,88 @@ task.spawn(function()
 
             local tpPos, centerPos = getTpPosition(target, root.Position)
             if not tpPos or not centerPos then
+                lockNode(target, 10)
+                return
+            end
+
+            if (root.Position - centerPos).Magnitude > 10 then
+                Status.Text = "Status: Ke " .. target.Name
+                moveToTarget(char, root, hum, tpPos, centerPos)
+                task.wait(Config.PreInteractDelay)
+            end
+
+            if not Config.AutoFarm or not isNodeReady(target) then
                 lockNode(target)
                 return
             end
 
-            Status.Text = "Status: Teleport ke " .. target.Name
-            stableTeleport(char, root, hum, tpPos)
-
+            -- Pastikan alat masih terpasang sebelum trigger prompt
             tool = equipBest(isBatu)
-            if not tool then return end
-
-            Status.Text = "Status: Jeda 0.5s..."
-            task.wait(Config.PreInteractDelay)
-
-            Status.Text = "Status: Farming " .. target.Name
-            local mainPart = getMainPart(target)
-            local startCFrame = mainPart and mainPart.CFrame
-
-            triggerFarmAction(target, centerPos, tool)
-
-            -- Pantau cepat (0.1s) perubahan transparansi, animasi roboh, atau batas 8 detik
-            local t0 = tick()
-            while Config.AutoFarm and isNodeReady(target) do
-                if tick() - t0 > 8 then break end
-                if mainPart and startCFrame then
-                    -- Jika pohon mulai animasi roboh (rotasi/posisi berubah), langsung anggap selesai
-                    if (mainPart.Position - startCFrame.Position).Magnitude > 1.5 then
-                        break
-                    end
-                end
-                task.wait(0.1)
+            if not tool then
+                lockNode(target, 5)
+                return
             end
 
-            lockNode(target)
+            autoMiningActive = false
+            Status.Text = "Status: Farming " .. target.Name
+            if not triggerFarmAction(target) then
+                lockNode(target, 10)
+                return
+            end
 
-            if Config.AutoFarm then
-                Status.Text = "Status: Selesai! Jeda 2 detik..."
-                task.wait(2)
+            -- Pantau sampai node tumbang / menghilang atau batas waktu tercapai
+            local t0 = tick()
+            local retriedPrompt = false
+            while Config.AutoFarm and isNodeReady(target) do
+                local elapsed = tick() - t0
+                if elapsed > Config.MaxWaitSeconds then
+                    break
+                end
+
+                local c, r, h = getCharParts()
+                if not c or not r or not h then
+                    break
+                end
+
+                -- Jika karakter terdorong menjauh (mendekati JarakBatal = 16), kembalikan ke posisi ideal
+                if (r.Position - centerPos).Magnitude > 12 then
+                    moveToTarget(c, r, h, tpPos, centerPos)
+                end
+
+                -- Pastikan alat tetap dipegang selama server auto-swing
+                if tool.Parent ~= c then
+                    tool = equipBest(isBatu)
+                    if not tool then break end
+                end
+
+                -- Jika setelah 1.2 detik server belum mengirim sinyal auto-swing, coba trigger sekali lagi
+                if not retriedPrompt and not autoMiningActive and elapsed > 1.2 then
+                    retriedPrompt = true
+                    triggerFarmAction(target)
+                end
+
+                task.wait(0.15)
+            end
+
+            if not isNodeReady(target) then
+                lockNode(target) -- Node sukses ditambang/ditebang -> cooldown penuh
+                if Config.AutoFarm then
+                    Status.Text = "Status: Selesai! Pindah target..."
+                    task.wait(Config.PostFarmDelay)
+                end
+            else
+                -- Gagal / timeout -> kunci sebentar saja agar langsung pindah ke target lain
+                lockNode(target, 10)
             end
         end)
 
         if not ok then
+            if currentTarget then
+                lockNode(currentTarget, 10)
+            end
             Status.Text = "Status: Reset siklus..."
             warn("[ALIT HUB] Error:", err)
-            task.wait(1)
+            task.wait(0.5)
         end
     end
 end)
