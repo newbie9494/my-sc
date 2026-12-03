@@ -15,15 +15,18 @@ end)
 
 local Config = {
     AutoFarm = false,
-    RespawnCooldown = 25,
+    CooldownSec = 35,
     Selected = {
         BatuBesar = false, BatuSedang = false, BatuKecil = false,
         PohonBesar = false, PohonSedang = false, PohonKecil = false
     }
 }
 
--- Menyimpan status per-spawner (kunci berbasis nama + koordinat spawner)
-local SpawnerCooldown = {}
+-- Tabel pengunci berbasis Instance DAN titik koordinat awal
+local LockedInstances = {}
+local LockedSpots = {}
+local InitialPosMap = {}
+
 local Pickaxes = {"BeliungArwah", "BeliungBesi", "BeliungKayu"}
 local Axes = {"KapakArwah", "KapakBesi", "KapakKayu"}
 local Targets = {
@@ -41,67 +44,86 @@ local function getCharParts()
     return char, root, hum
 end
 
--- Buat kunci identitas spawner tetap (tahan terhadap pergantian Instance saat respawn)
-local function getSpawnerKey(obj, pos)
-    local rx = math.floor(pos.X + 0.5)
-    local ry = math.floor(pos.Y + 0.5)
-    local rz = math.floor(pos.Z + 0.5)
-    return string.format("%s_%d_%d_%d", obj.Name, rx, ry, rz)
-end
-
 local function equipBest(isBatu)
     local char, _, hum = getCharParts()
     local bp = LP:FindFirstChild("Backpack")
-    if not char or not bp or not hum then return false end
+    if not char or not bp or not hum then return nil end
 
     for _, name in ipairs(isBatu and Pickaxes or Axes) do
         local inChar = char:FindFirstChild(name)
-        if inChar and inChar:IsA("Tool") then return true end
+        if inChar and inChar:IsA("Tool") then return inChar end
 
         local inBp = bp:FindFirstChild(name)
         if inBp and inBp:IsA("Tool") then
             hum:EquipTool(inBp)
             local deadline = tick() + 0.8
             while tick() < deadline do
-                if char:FindFirstChild(name) then return true end
+                local eq = char:FindFirstChild(name)
+                if eq then return eq end
                 task.wait(0.05)
             end
         end
     end
-    return false
+    return nil
 end
 
--- Cek status ketersediaan objek berdasarkan semua indikator game
-local function isTargetAvailable(obj)
-    if not obj or not obj.Parent then return false end
-
-    local prompt = obj:FindFirstChildWhichIsA("ProximityPrompt", true)
-    if prompt and not prompt.Enabled then return false end
-
-    if obj:GetAttribute("Broken") == true
-        or obj:GetAttribute("IsBroken") == true
-        or obj:GetAttribute("Harvested") == true then
-        return false
+local function getObjCurrentPos(obj)
+    if not obj or not obj.Parent then return nil end
+    if obj:IsA("BasePart") then return obj.Position end
+    if obj:IsA("Model") then
+        local ok, cf = pcall(function() return obj:GetBoundingBox() end)
+        if ok and cf then return cf.Position end
+        local p = obj.PrimaryPart or obj:FindFirstChildWhichIsA("BasePart", true)
+        if p then return p.Position end
     end
+    return nil
+end
 
-    for _, d in ipairs(obj:GetDescendants()) do
-        if d:IsA("ValueBase") then
-            local n = string.lower(d.Name)
-            if (n == "hp" or n == "health" or n == "darah" or n == "durability")
-                and tonumber(d.Value) and tonumber(d.Value) <= 0 then
-                return false
-            elseif (n == "broken" or n == "harvested" or n == "habis")
-                and d.Value == true then
-                return false
+-- Mencari ProximityPrompt terdekat baik di dalam objek maupun radius 12 studs
+local function findNearbyPrompt(obj, pos)
+    local p = obj:FindFirstChildWhichIsA("ProximityPrompt", true)
+    if p then return p end
+
+    local folder = Workspace:FindFirstChild("BahanCraft") or Workspace
+    local closestPrompt, bestDist = nil, 12
+    for _, desc in ipairs(folder:GetDescendants()) do
+        if desc:IsA("ProximityPrompt") and desc.Parent and desc.Parent:IsA("BasePart") then
+            local d = (desc.Parent.Position - pos).Magnitude
+            if d < bestDist then
+                bestDist = d
+                closestPrompt = desc
             end
         end
     end
+    return closestPrompt
+end
 
-    if obj:IsA("BasePart") then
-        return obj.Transparency < 0.9
-    elseif obj:IsA("Model") then
-        for _, d in ipairs(obj:GetDescendants()) do
-            if d:IsA("BasePart") and d.Transparency < 0.9 then
+-- Kunci objek & titik spawner agar tidak pernah didatangi ulang saat kosong
+local function lockTarget(obj, startPos)
+    local exp = tick() + Config.CooldownSec
+    if obj then
+        LockedInstances[obj] = exp
+    end
+    if startPos then
+        table.insert(LockedSpots, {pos = startPos, expire = exp})
+    end
+end
+
+local function isLocked(obj, pos)
+    local now = tick()
+    if obj and LockedInstances[obj] then
+        if now < LockedInstances[obj] then
+            return true
+        else
+            LockedInstances[obj] = nil
+        end
+    end
+    if pos then
+        for i = #LockedSpots, 1, -1 do
+            local s = LockedSpots[i]
+            if now > s.expire then
+                table.remove(LockedSpots, i)
+            elseif (pos - s.pos).Magnitude < 6 then
                 return true
             end
         end
@@ -109,16 +131,38 @@ local function isTargetAvailable(obj)
     return false
 end
 
--- Teleport tegak lurus, bersihkan kecepatan, dan cegah tabrakan objek
+-- Cek apakah objek masih benar-benar ada, tidak disembunyikan, dan aktif
+local function isTargetAvailable(obj, expectedPos)
+    if not obj or not obj.Parent then return false end
+
+    local curPos = getObjCurrentPos(obj)
+    if not curPos or curPos.Y < -50 then return false end
+    if expectedPos and (curPos - expectedPos).Magnitude > 10 then
+        return false
+    end
+
+    local prompt = findNearbyPrompt(obj, curPos)
+    if prompt and not prompt.Enabled then return false end
+
+    if obj:IsA("BasePart") then
+        return obj.Transparency < 0.85
+    elseif obj:IsA("Model") then
+        for _, d in ipairs(obj:GetDescendants()) do
+            if d:IsA("BasePart") and d.Transparency < 0.85 then
+                return true
+            end
+        end
+    end
+    return false
+end
+
 local function safeTeleport(char, root, hum, desiredPos)
     hum.PlatformStand = false
     hum.Sit = false
     hum.AutoRotate = true
-
     root.AssemblyLinearVelocity = Vector3.zero
     root.AssemblyAngularVelocity = Vector3.zero
 
-    -- Raycast dari titik aman di atas tujuan untuk mencegah karakter terpendam
     local rayParams = RaycastParams.new()
     rayParams.FilterDescendantsInstances = {char}
     rayParams.FilterType = Enum.RaycastFilterType.Exclude
@@ -144,41 +188,26 @@ local function safeTeleport(char, root, hum, desiredPos)
 end
 
 local function getTpPosition(obj, isBatu)
-    local prompt = obj:FindFirstChildWhichIsA("ProximityPrompt", true)
-    local anchor = (prompt and prompt.Parent and prompt.Parent:IsA("BasePart"))
-        and prompt.Parent or nil
+    local pos = getObjCurrentPos(obj)
+    if not pos then return nil end
 
     if isBatu then
         if obj:IsA("Model") then
-            local ok, cf, sz = pcall(function()
-                return obj:GetBoundingBox()
-            end)
+            local ok, cf, sz = pcall(function() return obj:GetBoundingBox() end)
             if ok and cf and sz then
-                return Vector3.new(
-                    cf.Position.X,
-                    cf.Position.Y + (sz.Y / 2) + 4,
-                    cf.Position.Z
-                )
+                return Vector3.new(cf.Position.X, cf.Position.Y + (sz.Y / 2) + 4, cf.Position.Z)
             end
         end
-        local p = anchor
-            or (obj:IsA("BasePart") and obj)
-            or obj:FindFirstChildWhichIsA("BasePart", true)
+        local p = obj:IsA("BasePart") and obj or obj:FindFirstChildWhichIsA("BasePart", true)
         if p then
-            return Vector3.new(
-                p.Position.X,
-                p.Position.Y + (p.Size.Y / 2) + 4,
-                p.Position.Z
-            )
+            return Vector3.new(p.Position.X, p.Position.Y + (p.Size.Y / 2) + 4, p.Position.Z)
         end
     else
-        local p = anchor
-            or (obj:IsA("BasePart") and obj)
-            or obj.PrimaryPart
-            or obj:FindFirstChildWhichIsA("BasePart", true)
-        if p then
-            return p.Position + Vector3.new(3.5, 1, 0)
-        end
+        local prompt = findNearbyPrompt(obj, pos)
+        local anchor = (prompt and prompt.Parent and prompt.Parent:IsA("BasePart"))
+            and prompt.Parent or nil
+        local basePos = anchor and anchor.Position or pos
+        return basePos + Vector3.new(3, 1.5, 0)
     end
     return nil
 end
@@ -188,9 +217,7 @@ local function getNearest()
     local folder = Workspace:FindFirstChild("BahanCraft")
     if not root or not folder then return nil, nil end
 
-    local best, bestKey, dist = nil, nil, math.huge
-    local now = tick()
-
+    local best, bestPos, dist = nil, nil, math.huge
     for _, obj in ipairs(folder:GetDescendants()) do
         if Config.Selected[obj.Name]
             and (obj:IsA("Model") or obj:IsA("BasePart")) then
@@ -198,51 +225,53 @@ local function getNearest()
                 continue
             end
 
-            local pos = obj:IsA("BasePart") and obj.Position
-                or obj:GetPivot().Position
-            local key = getSpawnerKey(obj, pos)
-
-            -- Cek cooldown spawner dan deteksi apakah sudah respawn ulang
-            local cdInfo = SpawnerCooldown[key]
-            if cdInfo then
-                if now < cdInfo.expire then
-                    continue
-                elseif cdInfo.oldInstance == obj and not isTargetAvailable(obj) then
-                    continue
-                else
-                    SpawnerCooldown[key] = nil
-                end
+            local pos = getObjCurrentPos(obj)
+            if not pos then continue end
+            if not InitialPosMap[obj] then
+                InitialPosMap[obj] = pos
             end
 
-            if isTargetAvailable(obj) then
+            local refPos = InitialPosMap[obj]
+            if not isLocked(obj, refPos) and isTargetAvailable(obj, refPos) then
                 local d = (root.Position - pos).Magnitude
                 if d < dist then
                     dist = d
                     best = obj
-                    bestKey = key
+                    bestPos = refPos
                 end
             end
         end
     end
-    return best, bestKey
+    return best, bestPos
 end
-local function triggerFarmAction(target)
-    local prompt = target:FindFirstChildWhichIsA("ProximityPrompt", true)
-    if prompt and prompt.Enabled then
-        local holdTime = math.max(prompt.HoldDuration or 0.5, 0.5)
-        if typeof(fireproximityprompt) == "function" then
-            pcall(function() fireproximityprompt(prompt) end)
-        else
-            pcall(function() prompt:InputHoldBegin() end)
-            task.wait(holdTime)
-            pcall(function() prompt:InputHoldEnd() end)
-        end
-        return
+-- Eksekusi interaksi penuh (Prompt Hold + Tombol E + Ayun Alat)
+local function triggerFarmAction(target, targetPos, tool)
+    local prompt = findNearbyPrompt(target, targetPos)
+    local holdDur = (prompt and prompt.HoldDuration and prompt.HoldDuration > 0)
+        and (prompt.HoldDuration + 0.15) or 0.6
+
+    if prompt then
+        pcall(function()
+            prompt.RequiresLineOfSight = false
+            prompt:InputHoldBegin()
+        end)
     end
 
     VIM:SendKeyEvent(true, Enum.KeyCode.E, false, game)
-    task.wait(0.5)
+    task.wait(holdDur)
     VIM:SendKeyEvent(false, Enum.KeyCode.E, false, game)
+
+    if prompt then
+        pcall(function() prompt:InputHoldEnd() end)
+        if typeof(fireproximityprompt) == "function" then
+            pcall(function() fireproximityprompt(prompt) end)
+        end
+    end
+
+    -- Ayunkan tool sekali jika game memakai sistem hit/click
+    if tool and tool.Parent then
+        pcall(function() tool:Activate() end)
+    end
 end
 
 -- UI SETUP
@@ -361,7 +390,8 @@ StartBtn.MouseButton1Click:Connect(function()
         or Color3.fromRGB(190, 55, 55)
     StartBtn.Text = on and "AUTO FARMING: ON" or "AUTO FARMING: OFF"
     if on then
-        table.clear(SpawnerCooldown)
+        table.clear(LockedInstances)
+        table.clear(LockedSpots)
     else
         Status.Text = "Status: Dimatikan"
     end
@@ -375,14 +405,15 @@ task.spawn(function()
 
         local ok, err = pcall(function()
             local char, root, hum = getCharParts()
-            local target, spawnerKey = getNearest()
+            local target, refPos = getNearest()
             if not char or not root or not hum or not target then
                 Status.Text = "Status: Mencari target..."
                 return
             end
 
             local isBatu = string.find(target.Name, "Batu") ~= nil
-            if not equipBest(isBatu) then
+            local tool = equipBest(isBatu)
+            if not tool then
                 local alat = isBatu and "Beliung" or "Kapak"
                 Status.Text = "Status: Alat " .. alat .. " tidak ada!"
                 task.wait(1)
@@ -391,33 +422,28 @@ task.spawn(function()
 
             local tpPos = getTpPosition(target, isBatu)
             if not tpPos then
-                SpawnerCooldown[spawnerKey] = {
-                    expire = tick() + Config.RespawnCooldown,
-                    oldInstance = target
-                }
+                lockTarget(target, refPos)
                 return
             end
 
             Status.Text = "Status: Teleport ke " .. target.Name
             safeTeleport(char, root, hum, tpPos)
-            task.wait(0.25)
+            task.wait(0.3)
 
-            if not equipBest(isBatu) then return end
+            tool = equipBest(isBatu)
+            if not tool then return end
 
             Status.Text = "Status: Farming " .. target.Name
-            triggerFarmAction(target)
+            triggerFarmAction(target, refPos, tool)
 
             local t0 = tick()
-            while Config.AutoFarm and isTargetAvailable(target) do
-                if tick() - t0 > 20 then break end
+            while Config.AutoFarm and isTargetAvailable(target, refPos) do
+                if tick() - t0 > 18 then break end
                 task.wait(0.25)
             end
 
-            -- Kunci spawner ini hingga waktu respawn selesai
-            SpawnerCooldown[spawnerKey] = {
-                expire = tick() + Config.RespawnCooldown,
-                oldInstance = target
-            }
+            -- Kunci permanen 35 detik setelah selesai/timeout agar pindah ke target lain
+            lockTarget(target, refPos)
 
             if Config.AutoFarm then
                 Status.Text = "Status: Selesai! Jeda 2 detik..."
