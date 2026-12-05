@@ -2,7 +2,7 @@
 if not game:IsLoaded() then game.Loaded:Wait() end
 local Players = game:GetService("Players")
 local LocalPlayer = Players.LocalPlayer
-local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui", 10)
 
 if PlayerGui:FindFirstChild("AlitHubUI") then PlayerGui.AlitHubUI:Destroy() end
@@ -49,6 +49,7 @@ local FEED_MAPPING = { ["Jamur Rebus"] = "JamurRebus", ["Pisang Raja Rebus"] = "
 local SelectedTargets, SelectedRestock, SelectedFeed = {}, {}, {}
 local TELEPORT_DELAY = 0.2
 local MASA_TUNGGU = 2.5
+local liveStatusText = "Idle"
 
 -- [[ PALET TEMA R-HUB (MIRIP FOTO 99%) ]]
 local THEME = {
@@ -67,12 +68,17 @@ local THEME = {
 }
 
 local function addStroke(parent, color, thickness)
-    local s = Instance.new("UIStroke")
-    s.Color = color
-    s.Thickness = thickness or 1
-    s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-    s.Parent = parent
-    return s
+    local ok, s = pcall(function()
+        local stroke = Instance.new("UIStroke")
+        stroke.Color = color
+        stroke.Thickness = thickness or 1
+        pcall(function()
+            stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+        end)
+        stroke.Parent = parent
+        return stroke
+    end)
+    return ok and s or nil
 end
 
 local function addCorner(parent, radius)
@@ -93,7 +99,6 @@ local ScreenGui = Instance.new("ScreenGui")
 ScreenGui.Name = "RHubUI"
 ScreenGui.Parent = PlayerGui
 ScreenGui.ResetOnSpawn = false
-ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 
 local WINDOW_W, WINDOW_H = 540, 345
 local MainFrame = Instance.new("Frame")
@@ -104,30 +109,32 @@ MainFrame.Size = UDim2.new(0, WINDOW_W, 0, WINDOW_H)
 MainFrame.Position = UDim2.new(0.5, -WINDOW_W / 2, 0.5, -WINDOW_H / 2)
 MainFrame.BorderSizePixel = 0
 MainFrame.ClipsDescendants = true
-MainFrame.Active = true
 addCorner(MainFrame, 12)
 addStroke(MainFrame, THEME.BorderGold, 1.3)
 
-local uiScale = Instance.new("UIScale", MainFrame)
-local function updateScale()
-    local cam = workspace.CurrentCamera
-    if cam then
-        local vp = cam.ViewportSize
-        local s = math.min(1, (vp.X - 24) / WINDOW_W, (vp.Y - 24) / WINDOW_H)
-        uiScale.Scale = math.max(0.55, s)
+pcall(function()
+    local uiScale = Instance.new("UIScale", MainFrame)
+    local function updateScale()
+        local cam = workspace.CurrentCamera
+        if cam then
+            local vp = cam.ViewportSize
+            local s = math.min(1, (vp.X - 24) / WINDOW_W, (vp.Y - 24) / WINDOW_H)
+            uiScale.Scale = math.max(0.55, s)
+        end
     end
-end
-updateScale()
-if workspace.CurrentCamera then
-    workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(updateScale)
-end
+    updateScale()
+    if workspace.CurrentCamera then
+        workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(updateScale)
+    end
+end)
 
--- Top Header Bar
+-- Top Header Bar (Area Drag Window)
 local TopBar = Instance.new("Frame")
 TopBar.Name = "TopBar"
 TopBar.Parent = MainFrame
 TopBar.BackgroundTransparency = 1
 TopBar.Size = UDim2.new(1, 0, 0, 40)
+TopBar.Active = true
 
 local TopDivider = Instance.new("Frame")
 TopDivider.Parent = MainFrame
@@ -363,7 +370,7 @@ SummaryLabel.BackgroundTransparency = 1
 SummaryLabel.Position = UDim2.new(0, 4, 0, 30)
 SummaryLabel.Size = UDim2.new(1, -8, 0, 16)
 SummaryLabel.Font = Enum.Font.GothamSemibold
-SummaryLabel.Text = "Farm: OFF (0)   |   Stock: OFF (0)   |   Pig: OFF (0)"
+SummaryLabel.Text = "Farm: OFF (0) | Stock: OFF (0) | Pig: OFF (0) | Idle"
 SummaryLabel.TextColor3 = THEME.TextMuted
 SummaryLabel.TextSize = 10
 SummaryLabel.TextXAlignment = Enum.TextXAlignment.Left
@@ -512,7 +519,7 @@ local function createMiscRow(title, btnText, callback)
     btn.AutoButtonColor = false
     addCorner(btn, 5)
     addStroke(btn, THEME.StrokeMuted, 1)
-    btn.Activated:Connect(function() callback(btn) end)
+    btn.MouseButton1Click:Connect(function() callback(btn) end)
     return card, btn
 end
 
@@ -580,6 +587,7 @@ local currentTab = "FARM"
 local delayExpanded = false
 local sidebarButtons = {}
 local pillButtons = {}
+local suppressSearch = false
 
 local TAB_META = {
     FARM    = { side = "AUTO FARM", pill = "Main Farm", header = "( Auto Farm ) Delay Settings", selectLbl = "Select Target (Auto Farm)", tag = "Farm",    map = TARGET_MAPPING,  selected = SelectedTargets },
@@ -593,8 +601,8 @@ local function updateSummaryAndButtons()
     local rTxt = _G.AlitHubRestockActive and "ON" or "OFF"
     local pTxt = _G.AlitHubPigActive and "ON" or "OFF"
     SummaryLabel.Text = string.format(
-        "Farm: %s (%d)   |   Stock: %s (%d)   |   Pig: %s (%d)",
-        fTxt, #SelectedTargets, rTxt, #SelectedRestock, pTxt, #SelectedFeed
+        "Farm:%s(%d) | Stock:%s(%d) | Pig:%s(%d) | %s",
+        fTxt, #SelectedTargets, rTxt, #SelectedRestock, pTxt, #SelectedFeed, liveStatusText
     )
 
     local isActive = (currentTab == "FARM" and _G.AlitHubFarmActive)
@@ -605,17 +613,17 @@ local function updateSummaryAndButtons()
     if isActive then
         StartBtn.BackgroundColor3 = THEME.GoldItem
         StartBtn.TextColor3 = THEME.TextDark
-        StartStroke.Color = THEME.Gold
+        if StartStroke then StartStroke.Color = THEME.Gold end
         StopBtn.BackgroundColor3 = THEME.BgCard
         StopBtn.TextColor3 = THEME.TextWhite
-        StopStroke.Color = THEME.Red
+        if StopStroke then StopStroke.Color = THEME.Red end
     else
         StartBtn.BackgroundColor3 = THEME.BgCard
         StartBtn.TextColor3 = THEME.TextWhite
-        StartStroke.Color = THEME.StrokeMuted
+        if StartStroke then StartStroke.Color = THEME.StrokeMuted end
         StopBtn.BackgroundColor3 = THEME.BgCard
         StopBtn.TextColor3 = THEME.TextMuted
-        StopStroke.Color = THEME.StrokeMuted
+        if StopStroke then StopStroke.Color = THEME.StrokeMuted end
     end
 end
 
@@ -644,12 +652,12 @@ local function styleItemRow(btn, stroke, isSelected)
         btn.BackgroundColor3 = THEME.GoldItem
         btn.TextColor3 = THEME.TextDark
         btn.Font = Enum.Font.GothamBold
-        stroke.Color = THEME.Gold
+        if stroke then stroke.Color = THEME.Gold end
     else
         btn.BackgroundColor3 = THEME.BgCard
         btn.TextColor3 = THEME.TextWhite
         btn.Font = Enum.Font.GothamSemibold
-        stroke.Color = Color3.fromRGB(44, 44, 52)
+        if stroke then stroke.Color = Color3.fromRGB(44, 44, 52) end
     end
 end
 
@@ -686,7 +694,7 @@ local function rebuildItemList()
             local selectedTbl = meta.selected
             styleItemRow(row, stroke, table.find(selectedTbl, val) ~= nil)
 
-            row.Activated:Connect(function()
+            row.MouseButton1Click:Connect(function()
                 local pos = table.find(selectedTbl, val)
                 if pos then
                     table.remove(selectedTbl, pos)
@@ -714,13 +722,17 @@ local function switchTab(tabKey)
     for k, info in pairs(pillButtons) do
         local on = (k == tabKey)
         info.btn.TextColor3 = on and THEME.Gold or THEME.TextMuted
-        info.stroke.Color = on and THEME.Gold or THEME.StrokeMuted
-        info.stroke.Thickness = on and 1.4 or 1
+        if info.stroke then
+            info.stroke.Color = on and THEME.Gold or THEME.StrokeMuted
+            info.stroke.Thickness = on and 1.4 or 1
+        end
     end
 
     DelayHeaderText.Text = meta.header
     SelectHeader.Text = meta.selectLbl
+    suppressSearch = true
     SearchBox.Text = ""
+    suppressSearch = false
 
     local isMisc = (tabKey == "MISC")
     ListSection.Visible = not isMisc
@@ -767,7 +779,7 @@ for idx, key in ipairs(TAB_ORDER) do
     underline.Visible = false
     addCorner(underline, 1)
 
-    holder.Activated:Connect(function() switchTab(key) end)
+    holder.MouseButton1Click:Connect(function() switchTab(key) end)
     sidebarButtons[key] = { label = lbl, line = underline }
 end
 
@@ -785,7 +797,7 @@ for idx, key in ipairs(TAB_ORDER) do
     pill.AutoButtonColor = false
     addCorner(pill, 13)
     local stroke = addStroke(pill, THEME.StrokeMuted, 1)
-    pill.Activated:Connect(function() switchTab(key) end)
+    pill.MouseButton1Click:Connect(function() switchTab(key) end)
     pillButtons[key] = { btn = pill, stroke = stroke }
 end
 
@@ -801,7 +813,7 @@ GearPill.TextSize = 13
 GearPill.AutoButtonColor = false
 addCorner(GearPill, 13)
 addStroke(GearPill, THEME.StrokeMuted, 1)
-GearPill.Activated:Connect(function()
+GearPill.MouseButton1Click:Connect(function()
     delayExpanded = not delayExpanded
     refreshDelayLayout()
 end)
@@ -820,31 +832,37 @@ createMiscRow("Clear All Selected Items", "CLEAR ALL", function()
     updateSummaryAndButtons()
 end)
 
-DelayHeaderBtn.Activated:Connect(function()
+DelayHeaderBtn.MouseButton1Click:Connect(function()
     delayExpanded = not delayExpanded
     refreshDelayLayout()
 end)
 
 SearchBox:GetPropertyChangedSignal("Text"):Connect(function()
-    rebuildItemList()
+    if not suppressSearch then
+        rebuildItemList()
+    end
 end)
 
-StartBtn.Activated:Connect(function()
+StartBtn.MouseButton1Click:Connect(function()
     if currentTab == "FARM" then
         _G.AlitHubFarmActive = true
+        liveStatusText = (#SelectedTargets > 0) and "Farm Running" or "Pilih target dulu!"
     elseif currentTab == "RESTOCK" then
         _G.AlitHubRestockActive = true
+        liveStatusText = (#SelectedRestock > 0) and "Restock Running" or "Pilih item dulu!"
     elseif currentTab == "PIG" then
         _G.AlitHubPigActive = true
+        liveStatusText = "Pig Running"
     elseif currentTab == "MISC" then
         _G.AlitHubFarmActive = true
         _G.AlitHubRestockActive = true
         _G.AlitHubPigActive = true
+        liveStatusText = "All Running"
     end
     updateSummaryAndButtons()
 end)
 
-StopBtn.Activated:Connect(function()
+StopBtn.MouseButton1Click:Connect(function()
     if currentTab == "FARM" then
         _G.AlitHubFarmActive = false
     elseif currentTab == "RESTOCK" then
@@ -856,10 +874,13 @@ StopBtn.Activated:Connect(function()
         _G.AlitHubRestockActive = false
         _G.AlitHubPigActive = false
     end
+    if not (_G.AlitHubFarmActive or _G.AlitHubRestockActive or _G.AlitHubPigActive) then
+        liveStatusText = "Idle"
+    end
     updateSummaryAndButtons()
 end)
 
-SelectAllBtn.Activated:Connect(function()
+SelectAllBtn.MouseButton1Click:Connect(function()
     local meta = TAB_META[currentTab]
     if not meta or not meta.map then return end
     for _, val in pairs(meta.map) do
@@ -871,7 +892,7 @@ SelectAllBtn.Activated:Connect(function()
     updateSummaryAndButtons()
 end)
 
-ClearBtn.Activated:Connect(function()
+ClearBtn.MouseButton1Click:Connect(function()
     local meta = TAB_META[currentTab]
     if not meta or not meta.selected then return end
     clearTable(meta.selected)
@@ -879,14 +900,14 @@ ClearBtn.Activated:Connect(function()
     updateSummaryAndButtons()
 end)
 
-MiniButton.Activated:Connect(function()
+MiniButton.MouseButton1Click:Connect(function()
     MainFrame.Visible = false
     FloatingPigBtn.Visible = true
 end)
 
--- [[ DRAG SYSTEM PERSIS SEPERTI SCRIPT ASLI ]]
+-- [[ DRAG WINDOW HANYA DI TOPBAR AGAR TIDAK MENGGANGGU TOMBOL ]]
 local dragToggle, dragInput, dragStart, startPos
-MainFrame.InputBegan:Connect(function(input)
+TopBar.InputBegan:Connect(function(input)
     if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
         dragToggle = true
         dragStart = input.Position
@@ -896,12 +917,12 @@ MainFrame.InputBegan:Connect(function(input)
         end)
     end
 end)
-MainFrame.InputChanged:Connect(function(input)
+TopBar.InputChanged:Connect(function(input)
     if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
         dragInput = input
     end
 end)
-game:GetService("UserInputService").InputChanged:Connect(function(input)
+UserInputService.InputChanged:Connect(function(input)
     if input == dragInput and dragToggle then
         local delta = input.Position - dragStart
         MainFrame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
@@ -926,14 +947,14 @@ FloatingPigBtn.InputChanged:Connect(function(input)
         pigDragInput = input
     end
 end)
-game:GetService("UserInputService").InputChanged:Connect(function(input)
+UserInputService.InputChanged:Connect(function(input)
     if input == pigDragInput and pigDragToggle then
         local delta = input.Position - pigDragStart
         if delta.Magnitude > 6 then pigMoved = true end
         FloatingPigBtn.Position = UDim2.new(pigStartPos.X.Scale, pigStartPos.X.Offset + delta.X, pigStartPos.Y.Scale, pigStartPos.Y.Offset + delta.Y)
     end
 end)
-FloatingPigBtn.Activated:Connect(function()
+FloatingPigBtn.MouseButton1Click:Connect(function()
     if not pigMoved then
         FloatingPigBtn.Visible = false
         MainFrame.Visible = true
@@ -943,7 +964,7 @@ end)
 refreshDelayLayout()
 switchTab("FARM")
 
--- [[ LOGIKA AUTO FARMING ASLI (TIDAK DIUBAH) ]]
+-- [[ LOGIKA AUTO FARMING ASLI ]]
 local function equipItem(itemName)
     local bp = LocalPlayer:FindFirstChild("Backpack")
     local char = LocalPlayer.Character
