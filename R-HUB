@@ -1,0 +1,1121 @@
+-- [[ R-HUB - TELEPORT INSTAN + RESTOCK & PIG FARM ]]
+if not game:IsLoaded() then game.Loaded:Wait() end
+
+local Players = game:GetService("Players")
+local LocalPlayer = Players.LocalPlayer
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+local VirtualUser = game:GetService("VirtualUser")
+local PlayerGui = LocalPlayer:WaitForChild("PlayerGui", 10)
+
+-- Bersihkan UI lama jika sudah ada
+for _, oldName in ipairs({"AlitHubUI", "RHubUI"}) do
+    local old = PlayerGui:FindFirstChild(oldName)
+    if old then old:Destroy() end
+end
+
+_G.AlitHubFarmActive = false
+_G.AlitHubRestockActive = false
+_G.AlitHubPigActive = false
+_G.RHubFarmActive = false
+_G.RHubRestockActive = false
+_G.RHubPigActive = false
+task.wait(0.1)
+
+-- [[ DATA MAPPING ]]
+local TARGET_MAPPING = {
+    ["Dupa"] = "Spawn_Dupa",
+    ["Gagak"] = "Spawn_Gagak",
+    ["Jamur Kuburan"] = "Spawn_JamurKuburan",
+    ["Kemenyan"] = "Spawn_Kemenyan",
+    ["Kepiting Sungai"] = "Spawn_KepitingSungai",
+    ["Melati"] = "Spawn_Melati"
+}
+
+local RESTOCK_MAPPING = {
+    ["Kopi Kemenyan"] = "KopiKemenyan",
+    ["Pisang Raja Rebus"] = "PisangRajaRebus",
+    ["Sate Gagak"] = "SateGagak",
+    ["Kepiting Sungai"] = "KepitingSungai",
+    ["Tumis Kamboja"] = "TumisKamboja",
+    ["Babi Guling"] = "BabiGuling",
+    ["Dupa"] = "Dupa",
+    ["Apel"] = "Apel",
+    ["Jamur"] = "Jamur",
+    ["Melati"] = "Melati",
+    ["Cabai"] = "Cabai",
+    ["Telur"] = "Telur",
+    ["Terong"] = "Terong",
+    ["aKubis"] = "aKubis",
+    ["Kentang"] = "Kentang",
+    ["Paprika"] = "Paprika",
+    ["Jagung"] = "Jagung",
+    ["Ayam Potong"] = "AyamPotong",
+    ["Susu"] = "Susu",
+    ["Jeruk"] = "Jeruk"
+}
+
+local FEED_MAPPING = {
+    ["Jamur Rebus"] = "JamurRebus",
+    ["Pisang Raja Rebus"] = "PisangRajaRebus"
+}
+
+local SelectedTargets, SelectedRestock, SelectedFeed = {}, {}, {}
+local TELEPORT_DELAY = 0.2
+local MASA_TUNGGU = 2.5
+
+-- [[ PALET WARNA TEMA R-HUB (99% MIRIP FOTO) ]]
+local THEME = {
+    BgMain      = Color3.fromRGB(12, 12, 14),
+    BgPanel     = Color3.fromRGB(16, 16, 19),
+    BgCard      = Color3.fromRGB(22, 22, 26),
+    BgInput     = Color3.fromRGB(18, 18, 22),
+    BorderGold  = Color3.fromRGB(175, 138, 32),
+    Gold        = Color3.fromRGB(255, 204, 20),
+    GoldItem    = Color3.fromRGB(255, 198, 12),
+    Divider     = Color3.fromRGB(38, 38, 45),
+    StrokeMuted = Color3.fromRGB(52, 52, 60),
+    TextWhite   = Color3.fromRGB(235, 235, 240),
+    TextMuted   = Color3.fromRGB(165, 165, 175),
+    TextDark    = Color3.fromRGB(18, 18, 20),
+    Green       = Color3.fromRGB(70, 210, 110),
+    Red         = Color3.fromRGB(220, 70, 75),
+}
+
+local function addStroke(parent, color, thickness, transparency)
+    local stroke = Instance.new("UIStroke")
+    stroke.Color = color
+    stroke.Thickness = thickness or 1
+    stroke.Transparency = transparency or 0
+    stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+    stroke.Parent = parent
+    return stroke
+end
+
+local function addCorner(parent, radius)
+    local corner = Instance.new("UICorner")
+    corner.CornerRadius = UDim.new(0, radius or 8)
+    corner.Parent = parent
+    return corner
+end
+
+-- [[ SCREENGUI ]]
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "RHubUI"
+ScreenGui.Parent = PlayerGui
+ScreenGui.ResetOnSpawn = false
+ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+
+-- [[ MAIN WINDOW ]]
+local WINDOW_W, WINDOW_H = 540, 345
+local MainFrame = Instance.new("Frame")
+MainFrame.Name = "MainFrame"
+MainFrame.Parent = ScreenGui
+MainFrame.BackgroundColor3 = THEME.BgMain
+MainFrame.Size = UDim2.new(0, WINDOW_W, 0, WINDOW_H)
+MainFrame.Position = UDim2.new(0.5, -WINDOW_W / 2, 0.5, -WINDOW_H / 2)
+MainFrame.BorderSizePixel = 0
+MainFrame.ClipsDescendants = true
+MainFrame.Active = true
+addCorner(MainFrame, 12)
+addStroke(MainFrame, THEME.BorderGold, 1.3)
+
+-- Auto scale agar tetap proporsional di layar HP kecil
+local UIScale = Instance.new("UIScale", MainFrame)
+local function updateScale()
+    local cam = workspace.CurrentCamera
+    if cam then
+        local vp = cam.ViewportSize
+        local scaleX = (vp.X - 24) / WINDOW_W
+        local scaleY = (vp.Y - 24) / WINDOW_H
+        local s = math.min(1, scaleX, scaleY)
+        UIScale.Scale = math.max(0.55, s)
+    end
+end
+updateScale()
+if workspace.CurrentCamera then
+    workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(updateScale)
+end
+
+-- [[ TOP HEADER BAR ]]
+local TopBar = Instance.new("Frame")
+TopBar.Name = "TopBar"
+TopBar.Parent = MainFrame
+TopBar.BackgroundTransparency = 1
+TopBar.Size = UDim2.new(1, 0, 0, 40)
+TopBar.Active = true
+
+local TopDivider = Instance.new("Frame")
+TopDivider.Parent = MainFrame
+TopDivider.BackgroundColor3 = THEME.Divider
+TopDivider.BorderSizePixel = 0
+TopDivider.Position = UDim2.new(0, 0, 0, 40)
+TopDivider.Size = UDim2.new(1, 0, 0, 1)
+
+-- Icon petir + "| R-HUB"
+local TitleLabel = Instance.new("TextLabel")
+TitleLabel.Parent = TopBar
+TitleLabel.BackgroundTransparency = 1
+TitleLabel.Position = UDim2.new(0, 14, 0, 0)
+TitleLabel.Size = UDim2.new(0, 260, 1, 0)
+TitleLabel.Font = Enum.Font.GothamBold
+TitleLabel.Text = "⚡ | R-HUB"
+TitleLabel.TextColor3 = THEME.Gold
+TitleLabel.TextSize = 14
+TitleLabel.TextXAlignment = Enum.TextXAlignment.Left
+
+-- Tombol Minimize (-) di kanan atas
+local MiniButton = Instance.new("TextButton")
+MiniButton.Name = "MiniButton"
+MiniButton.Parent = TopBar
+MiniButton.BackgroundColor3 = THEME.BgCard
+MiniButton.Position = UDim2.new(1, -36, 0.5, -13)
+MiniButton.Size = UDim2.new(0, 26, 0, 26)
+MiniButton.Font = Enum.Font.GothamBold
+MiniButton.Text = "-"
+MiniButton.TextColor3 = THEME.TextWhite
+MiniButton.TextSize = 16
+MiniButton.AutoButtonColor = false
+addCorner(MiniButton, 6)
+addStroke(MiniButton, THEME.StrokeMuted, 1)
+
+-- [[ FLOATING BUTTON DENGAN ICON BABI LUCU ]]
+local FloatingPigBtn = Instance.new("TextButton")
+FloatingPigBtn.Name = "FloatingPigBtn"
+FloatingPigBtn.Parent = ScreenGui
+FloatingPigBtn.Size = UDim2.new(0, 54, 0, 54)
+FloatingPigBtn.Position = UDim2.new(0, 18, 0.42, 0)
+FloatingPigBtn.BackgroundColor3 = THEME.BgMain
+FloatingPigBtn.Text = ""
+FloatingPigBtn.Visible = false
+FloatingPigBtn.Active = true
+FloatingPigBtn.AutoButtonColor = false
+addCorner(FloatingPigBtn, 27)
+addStroke(FloatingPigBtn, THEME.Gold, 2)
+
+-- Wajah Babi Lucu (Pure Roblox UI Elements agar selalu tampil tajam)
+local PigContainer = Instance.new("Frame")
+PigContainer.Parent = FloatingPigBtn
+PigContainer.BackgroundTransparency = 1
+PigContainer.Size = UDim2.new(0, 36, 0, 34)
+PigContainer.Position = UDim2.new(0.5, -18, 0.5, -16)
+
+local function makeEar(posX, rot)
+    local ear = Instance.new("Frame")
+    ear.Parent = PigContainer
+    ear.BackgroundColor3 = Color3.fromRGB(255, 138, 170)
+    ear.Size = UDim2.new(0, 11, 0, 12)
+    ear.Position = UDim2.new(0, posX, 0, 0)
+    ear.Rotation = rot
+    ear.BorderSizePixel = 0
+    ear.ZIndex = 1
+    addCorner(ear, 5)
+    local inner = Instance.new("Frame")
+    inner.Parent = ear
+    inner.BackgroundColor3 = Color3.fromRGB(220, 95, 135)
+    inner.Size = UDim2.new(0, 6, 0, 7)
+    inner.Position = UDim2.new(0.5, -3, 0.5, -3)
+    inner.BorderSizePixel = 0
+    inner.ZIndex = 2
+    addCorner(inner, 3)
+end
+makeEar(2, -22)
+makeEar(23, 22)
+
+local PigHead = Instance.new("Frame")
+PigHead.Parent = PigContainer
+PigHead.BackgroundColor3 = Color3.fromRGB(255, 182, 202)
+PigHead.Size = UDim2.new(0, 32, 0, 29)
+PigHead.Position = UDim2.new(0.5, -16, 0, 4)
+PigHead.BorderSizePixel = 0
+PigHead.ZIndex = 3
+addCorner(PigHead, 15)
+
+local function makeEye(posX)
+    local eye = Instance.new("Frame")
+    eye.Parent = PigHead
+    eye.BackgroundColor3 = Color3.fromRGB(35, 22, 28)
+    eye.Size = UDim2.new(0, 5, 0, 5)
+    eye.Position = UDim2.new(0, posX, 0, 10)
+    eye.BorderSizePixel = 0
+    eye.ZIndex = 4
+    addCorner(eye, 3)
+    local shine = Instance.new("Frame")
+    shine.Parent = eye
+    shine.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+    shine.Size = UDim2.new(0, 2, 0, 2)
+    shine.Position = UDim2.new(0, 1, 0, 1)
+    shine.BorderSizePixel = 0
+    shine.ZIndex = 5
+    addCorner(shine, 1)
+end
+makeEye(7)
+makeEye(20)
+
+local function makeCheek(posX)
+    local cheek = Instance.new("Frame")
+    cheek.Parent = PigHead
+    cheek.BackgroundColor3 = Color3.fromRGB(255, 120, 155)
+    cheek.BackgroundTransparency = 0.3
+    cheek.Size = UDim2.new(0, 6, 0, 4)
+    cheek.Position = UDim2.new(0, posX, 0, 17)
+    cheek.BorderSizePixel = 0
+    cheek.ZIndex = 4
+    addCorner(cheek, 3)
+end
+makeCheek(3)
+makeCheek(23)
+
+local Snout = Instance.new("Frame")
+Snout.Parent = PigHead
+Snout.BackgroundColor3 = Color3.fromRGB(255, 130, 165)
+Snout.Size = UDim2.new(0, 16, 0, 11)
+Snout.Position = UDim2.new(0.5, -8, 0, 15)
+Snout.BorderSizePixel = 0
+Snout.ZIndex = 5
+addCorner(Snout, 6)
+addStroke(Snout, Color3.fromRGB(235, 95, 135), 1)
+
+local function makeNostril(posX)
+    local nos = Instance.new("Frame")
+    nos.Parent = Snout
+    nos.BackgroundColor3 = Color3.fromRGB(85, 30, 50)
+    nos.Size = UDim2.new(0, 3, 0, 4)
+    nos.Position = UDim2.new(0, posX, 0.5, -2)
+    nos.BorderSizePixel = 0
+    nos.ZIndex = 6
+    addCorner(nos, 2)
+end
+makeNostril(4)
+makeNostril(9)
+
+-- [[ BODY LAYOUT (SIDEBAR KIRI + KONTEN KANAN) ]]
+local BodyFrame = Instance.new("Frame")
+BodyFrame.Name = "BodyFrame"
+BodyFrame.Parent = MainFrame
+BodyFrame.BackgroundTransparency = 1
+BodyFrame.Position = UDim2.new(0, 0, 0, 41)
+BodyFrame.Size = UDim2.new(1, 0, 1, -41)
+
+local SIDEBAR_W = 116
+local Sidebar = Instance.new("Frame")
+Sidebar.Name = "Sidebar"
+Sidebar.Parent = BodyFrame
+Sidebar.BackgroundTransparency = 1
+Sidebar.Size = UDim2.new(0, SIDEBAR_W, 1, 0)
+
+local SideList = Instance.new("UIListLayout", Sidebar)
+SideList.HorizontalAlignment = Enum.HorizontalAlignment.Center
+SideList.SortOrder = Enum.SortOrder.LayoutOrder
+SideList.Padding = UDim.new(0, 4)
+
+local SidePad = Instance.new("UIPadding", Sidebar)
+SidePad.PaddingTop = UDim.new(0, 14)
+
+local VerticalDivider = Instance.new("Frame")
+VerticalDivider.Parent = BodyFrame
+VerticalDivider.BackgroundColor3 = THEME.Divider
+VerticalDivider.BorderSizePixel = 0
+VerticalDivider.Position = UDim2.new(0, SIDEBAR_W, 0, 0)
+VerticalDivider.Size = UDim2.new(0, 1, 1, 0)
+
+local RightArea = Instance.new("Frame")
+RightArea.Name = "RightArea"
+RightArea.Parent = BodyFrame
+RightArea.BackgroundTransparency = 1
+RightArea.Position = UDim2.new(0, SIDEBAR_W + 1, 0, 0)
+RightArea.Size = UDim2.new(1, -(SIDEBAR_W + 1), 1, 0)
+RightArea.ClipsDescendants = true
+
+-- [[ TOP PILL BAR (KANAN ATAS SEPERTI FOTO) ]]
+local PillBar = Instance.new("Frame")
+PillBar.Parent = RightArea
+PillBar.BackgroundTransparency = 1
+PillBar.Position = UDim2.new(0, 10, 0, 8)
+PillBar.Size = UDim2.new(1, -20, 0, 28)
+
+local PillLayout = Instance.new("UIListLayout", PillBar)
+PillLayout.FillDirection = Enum.FillDirection.Horizontal
+PillLayout.VerticalAlignment = Enum.VerticalAlignment.Center
+PillLayout.SortOrder = Enum.SortOrder.LayoutOrder
+PillLayout.Padding = UDim.new(0, 6)
+
+-- [[ CONTENT INNER CONTAINER ]]
+local ContentInner = Instance.new("Frame")
+ContentInner.Parent = RightArea
+ContentInner.BackgroundTransparency = 1
+ContentInner.Position = UDim2.new(0, 10, 0, 42)
+ContentInner.Size = UDim2.new(1, -20, 1, -50)
+
+-- Collapsible Header Bar: "( Main Farm ) Delay Settings ▼"
+local DelayHeaderBtn = Instance.new("TextButton")
+DelayHeaderBtn.Parent = ContentInner
+DelayHeaderBtn.BackgroundColor3 = THEME.BgMain
+DelayHeaderBtn.Size = UDim2.new(1, 0, 0, 26)
+DelayHeaderBtn.Text = ""
+DelayHeaderBtn.AutoButtonColor = false
+addCorner(DelayHeaderBtn, 6)
+addStroke(DelayHeaderBtn, THEME.StrokeMuted, 1)
+
+local DelayHeaderText = Instance.new("TextLabel")
+DelayHeaderText.Parent = DelayHeaderBtn
+DelayHeaderText.BackgroundTransparency = 1
+DelayHeaderText.Position = UDim2.new(0, 10, 0, 0)
+DelayHeaderText.Size = UDim2.new(1, -30, 1, 0)
+DelayHeaderText.Font = Enum.Font.GothamBold
+DelayHeaderText.Text = "( Auto Farm ) Delay Settings"
+DelayHeaderText.TextColor3 = THEME.Gold
+DelayHeaderText.TextSize = 11
+DelayHeaderText.TextXAlignment = Enum.TextXAlignment.Left
+
+local DelayArrow = Instance.new("TextLabel")
+DelayArrow.Parent = DelayHeaderBtn
+DelayArrow.BackgroundTransparency = 1
+DelayArrow.Position = UDim2.new(1, -24, 0, 0)
+DelayArrow.Size = UDim2.new(0, 18, 1, 0)
+DelayArrow.Font = Enum.Font.GothamBold
+DelayArrow.Text = "▼"
+DelayArrow.TextColor3 = THEME.TextMuted
+DelayArrow.TextSize = 9
+
+-- Summary Status Row (mirip baris Main (8) Bronto (8) Hatch (8) Sell (8))
+local SummaryLabel = Instance.new("TextLabel")
+SummaryLabel.Parent = ContentInner
+SummaryLabel.BackgroundTransparency = 1
+SummaryLabel.Position = UDim2.new(0, 4, 0, 30)
+SummaryLabel.Size = UDim2.new(1, -8, 0, 16)
+SummaryLabel.Font = Enum.Font.GothamSemibold
+SummaryLabel.Text = "Farm: OFF (0)   |   Restock: OFF (0)   |   Pig: OFF (0)"
+SummaryLabel.TextColor3 = THEME.TextMuted
+SummaryLabel.TextSize = 10
+SummaryLabel.TextXAlignment = Enum.TextXAlignment.Left
+
+-- Collapsible Delay Settings Panel
+local DelayPanel = Instance.new("Frame")
+DelayPanel.Parent = ContentInner
+DelayPanel.BackgroundTransparency = 1
+DelayPanel.Position = UDim2.new(0, 0, 0, 48)
+DelayPanel.Size = UDim2.new(1, 0, 0, 0)
+DelayPanel.ClipsDescendants = true
+DelayPanel.Visible = false
+
+local function createDelayRow(labelStr, defaultVal, posY, onChanged)
+    local row = Instance.new("Frame")
+    row.Parent = DelayPanel
+    row.BackgroundTransparency = 1
+    row.Position = UDim2.new(0, 0, 0, posY)
+    row.Size = UDim2.new(1, 0, 0, 24)
+
+    local lbl = Instance.new("TextLabel")
+    lbl.Parent = row
+    lbl.BackgroundTransparency = 1
+    lbl.Position = UDim2.new(0, 4, 0, 0)
+    lbl.Size = UDim2.new(0.65, 0, 1, 0)
+    lbl.Font = Enum.Font.Gotham
+    lbl.Text = labelStr
+    lbl.TextColor3 = THEME.TextMuted
+    lbl.TextSize = 11
+    lbl.TextXAlignment = Enum.TextXAlignment.Left
+
+    local box = Instance.new("TextBox")
+    box.Parent = row
+    box.BackgroundColor3 = THEME.BgCard
+    box.Position = UDim2.new(1, -72, 0.5, -11)
+    box.Size = UDim2.new(0, 72, 0, 22)
+    box.Font = Enum.Font.GothamSemibold
+    box.Text = tostring(defaultVal)
+    box.TextColor3 = THEME.TextWhite
+    box.TextSize = 11
+    box.ClearTextOnFocus = false
+    addCorner(box, 5)
+    addStroke(box, THEME.StrokeMuted, 1)
+
+    box.FocusLost:Connect(function()
+        local num = tonumber(box.Text)
+        if num and num >= 0 then
+            onChanged(num)
+        else
+            box.Text = tostring(defaultVal)
+        end
+    end)
+    return box
+end
+
+createDelayRow("Teleport Delay (sec)", TELEPORT_DELAY, 2, function(v) TELEPORT_DELAY = v end)
+createDelayRow("Harvest Wait (sec)", MASA_TUNGGU, 28, function(v) MASA_TUNGGU = v end)
+
+-- Area List + Search (posisinya menyesuaikan jika DelayPanel dibuka/tutup)
+local ListSection = Instance.new("Frame")
+ListSection.Parent = ContentInner
+ListSection.BackgroundTransparency = 1
+ListSection.Position = UDim2.new(0, 0, 0, 48)
+ListSection.Size = UDim2.new(1, 0, 1, -86)
+
+local SelectHeader = Instance.new("TextLabel")
+SelectHeader.Parent = ListSection
+SelectHeader.BackgroundTransparency = 1
+SelectHeader.Position = UDim2.new(0, 4, 0, 0)
+SelectHeader.Size = UDim2.new(1, -8, 0, 16)
+SelectHeader.Font = Enum.Font.Gotham
+SelectHeader.Text = "Select Target (Auto Farm)"
+SelectHeader.TextColor3 = THEME.TextMuted
+SelectHeader.TextSize = 11
+SelectHeader.TextXAlignment = Enum.TextXAlignment.Left
+
+local SearchBox = Instance.new("TextBox")
+SearchBox.Parent = ListSection
+SearchBox.BackgroundColor3 = THEME.BgInput
+SearchBox.Position = UDim2.new(0, 0, 0, 20)
+SearchBox.Size = UDim2.new(1, 0, 0, 24)
+SearchBox.Font = Enum.Font.Gotham
+SearchBox.PlaceholderText = "Search..."
+SearchBox.PlaceholderColor3 = Color3.fromRGB(115, 115, 125)
+SearchBox.Text = ""
+SearchBox.TextColor3 = THEME.TextWhite
+SearchBox.TextSize = 11
+SearchBox.ClearTextOnFocus = false
+addCorner(SearchBox, 6)
+addStroke(SearchBox, Color3.fromRGB(36, 36, 42), 1)
+
+local ItemScroll = Instance.new("ScrollingFrame")
+ItemScroll.Parent = ListSection
+ItemScroll.BackgroundTransparency = 1
+ItemScroll.BorderSizePixel = 0
+ItemScroll.Position = UDim2.new(0, 0, 0, 48)
+ItemScroll.Size = UDim2.new(1, 0, 1, -48)
+ItemScroll.ScrollBarThickness = 3
+ItemScroll.ScrollBarImageColor3 = THEME.BorderGold
+ItemScroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+
+local ItemLayout = Instance.new("UIListLayout", ItemScroll)
+ItemLayout.SortOrder = Enum.SortOrder.LayoutOrder
+ItemLayout.Padding = UDim.new(0, 4)
+ItemLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+    ItemScroll.CanvasSize = UDim2.new(0, 0, 0, ItemLayout.AbsoluteContentSize.Y + 4)
+end)
+
+-- [[ HALAMAN MISC / CONFIG ]]
+local MiscSection = Instance.new("Frame")
+MiscSection.Parent = ContentInner
+MiscSection.BackgroundTransparency = 1
+MiscSection.Position = UDim2.new(0, 0, 0, 48)
+MiscSection.Size = UDim2.new(1, 0, 1, -86)
+MiscSection.Visible = false
+
+local MiscLayout = Instance.new("UIListLayout", MiscSection)
+MiscLayout.SortOrder = Enum.SortOrder.LayoutOrder
+MiscLayout.Padding = UDim.new(0, 6)
+
+local function createMiscRow(title, btnText, btnColor, callback)
+    local card = Instance.new("Frame")
+    card.Parent = MiscSection
+    card.BackgroundColor3 = THEME.BgCard
+    card.Size = UDim2.new(1, 0, 0, 32)
+    addCorner(card, 6)
+    addStroke(card, THEME.StrokeMuted, 1)
+
+    local lbl = Instance.new("TextLabel")
+    lbl.Parent = card
+    lbl.BackgroundTransparency = 1
+    lbl.Position = UDim2.new(0, 10, 0, 0)
+    lbl.Size = UDim2.new(0.6, 0, 1, 0)
+    lbl.Font = Enum.Font.GothamSemibold
+    lbl.Text = title
+    lbl.TextColor3 = THEME.TextWhite
+    lbl.TextSize = 11
+    lbl.TextXAlignment = Enum.TextXAlignment.Left
+
+    local btn = Instance.new("TextButton")
+    btn.Parent = card
+    btn.BackgroundColor3 = btnColor or THEME.BgMain
+    btn.Position = UDim2.new(1, -108, 0.5, -11)
+    btn.Size = UDim2.new(0, 100, 0, 22)
+    btn.Font = Enum.Font.GothamBold
+    btn.Text = btnText
+    btn.TextColor3 = THEME.TextWhite
+    btn.TextSize = 10
+    btn.AutoButtonColor = false
+    addCorner(btn, 5)
+    addStroke(btn, THEME.StrokeMuted, 1)
+    btn.Activated:Connect(function() callback(btn) end)
+    return card, btn
+end
+
+-- [[ BOTTOM ACTION BAR (⚡ START / STOP) ]]
+local BottomBar = Instance.new("Frame")
+BottomBar.Parent = ContentInner
+BottomBar.BackgroundTransparency = 1
+BottomBar.Position = UDim2.new(0, 0, 1, -32)
+BottomBar.Size = UDim2.new(1, 0, 0, 32)
+
+local StartBtn = Instance.new("TextButton")
+StartBtn.Parent = BottomBar
+StartBtn.BackgroundColor3 = THEME.BgCard
+StartBtn.Position = UDim2.new(0, 0, 0, 2)
+StartBtn.Size = UDim2.new(0, 86, 0, 28)
+StartBtn.Font = Enum.Font.GothamBold
+StartBtn.Text = "⚡ START"
+StartBtn.TextColor3 = THEME.TextWhite
+StartBtn.TextSize = 11
+StartBtn.AutoButtonColor = false
+addCorner(StartBtn, 12)
+local StartStroke = addStroke(StartBtn, THEME.StrokeMuted, 1.2)
+
+local StopBtn = Instance.new("TextButton")
+StopBtn.Parent = BottomBar
+StopBtn.BackgroundColor3 = THEME.BgCard
+StopBtn.Position = UDim2.new(0, 92, 0, 2)
+StopBtn.Size = UDim2.new(0, 74, 0, 28)
+StopBtn.Font = Enum.Font.GothamBold
+StopBtn.Text = "STOP"
+StopBtn.TextColor3 = THEME.TextWhite
+StopBtn.TextSize = 11
+StopBtn.AutoButtonColor = false
+addCorner(StopBtn, 12)
+local StopStroke = addStroke(StopBtn, THEME.StrokeMuted, 1.2)
+
+local SelectAllBtn = Instance.new("TextButton")
+SelectAllBtn.Parent = BottomBar
+SelectAllBtn.BackgroundColor3 = THEME.BgCard
+SelectAllBtn.Position = UDim2.new(1, -128, 0, 2)
+SelectAllBtn.Size = UDim2.new(0, 62, 0, 28)
+SelectAllBtn.Font = Enum.Font.GothamSemibold
+SelectAllBtn.Text = "All"
+SelectAllBtn.TextColor3 = THEME.TextMuted
+SelectAllBtn.TextSize = 10
+SelectAllBtn.AutoButtonColor = false
+addCorner(SelectAllBtn, 12)
+addStroke(SelectAllBtn, THEME.StrokeMuted, 1)
+
+local ClearBtn = Instance.new("TextButton")
+ClearBtn.Parent = BottomBar
+ClearBtn.BackgroundColor3 = THEME.BgCard
+ClearBtn.Position = UDim2.new(1, -62, 0, 2)
+ClearBtn.Size = UDim2.new(0, 62, 0, 28)
+ClearBtn.Font = Enum.Font.GothamSemibold
+ClearBtn.Text = "Clear"
+ClearBtn.TextColor3 = THEME.TextMuted
+ClearBtn.TextSize = 10
+ClearBtn.AutoButtonColor = false
+addCorner(ClearBtn, 12)
+addStroke(ClearBtn, THEME.StrokeMuted, 1)
+
+-- [[ STATE & TAB MANAGEMENT ]]
+local currentTab = "FARM"
+local delayExpanded = false
+local sidebarButtons = {}
+local pillButtons = {}
+local activeItemButtons = {}
+
+local TAB_META = {
+    FARM    = { side = "AUTO FARM", pill = "Main Farm",  header = "( Auto Farm ) Delay Settings", selectLbl = "Select Target (Auto Farm)",  tag = "Farm",    map = TARGET_MAPPING,  selected = SelectedTargets },
+    RESTOCK = { side = "RESTOCK",   pill = "Restock",    header = "( Restock ) Delay Settings",   selectLbl = "Select Item (Restock)",      tag = "Restock", map = RESTOCK_MAPPING, selected = SelectedRestock },
+    PIG     = { side = "PIG FARM",  pill = "Pig Farm",   header = "( Pig Farm ) Delay Settings",  selectLbl = "Select Feed (Pig Farm)",     tag = "Feed",    map = FEED_MAPPING,    selected = SelectedFeed },
+    MISC    = { side = "MISC",      pill = "Config",     header = "( Config ) Global Settings",   selectLbl = "Settings",                   tag = "Misc",    map = nil,             selected = nil },
+}
+
+local function updateSummaryAndButtons()
+    local fTxt = _G.RHubFarmActive and "ON" or "OFF"
+    local rTxt = _G.RHubRestockActive and "ON" or "OFF"
+    local pTxt = _G.RHubPigActive and "ON" or "OFF"
+    SummaryLabel.Text = string.format(
+        "Farm: %s (%d)   |   Restock: %s (%d)   |   Pig: %s (%d)",
+        fTxt, #SelectedTargets, rTxt, #SelectedRestock, pTxt, #SelectedFeed
+    )
+
+    local isActive = (currentTab == "FARM" and _G.RHubFarmActive)
+        or (currentTab == "RESTOCK" and _G.RHubRestockActive)
+        or (currentTab == "PIG" and _G.RHubPigActive)
+        or (currentTab == "MISC" and (_G.RHubFarmActive or _G.RHubRestockActive or _G.RHubPigActive))
+
+    if isActive then
+        StartBtn.BackgroundColor3 = THEME.GoldItem
+        StartBtn.TextColor3 = THEME.TextDark
+        StartStroke.Color = THEME.Gold
+        StopBtn.BackgroundColor3 = THEME.BgCard
+        StopBtn.TextColor3 = THEME.TextWhite
+        StopStroke.Color = THEME.Red
+    else
+        StartBtn.BackgroundColor3 = THEME.BgCard
+        StartBtn.TextColor3 = THEME.TextWhite
+        StartStroke.Color = THEME.StrokeMuted
+        StopBtn.BackgroundColor3 = THEME.BgCard
+        StopBtn.TextColor3 = THEME.TextMuted
+        StopStroke.Color = THEME.StrokeMuted
+    end
+end
+
+local function refreshDelayLayout()
+    if delayExpanded then
+        DelayPanel.Visible = true
+        DelayPanel.Size = UDim2.new(1, 0, 0, 56)
+        DelayArrow.Text = "▲"
+        ListSection.Position = UDim2.new(0, 0, 0, 108)
+        ListSection.Size = UDim2.new(1, 0, 1, -146)
+        MiscSection.Position = UDim2.new(0, 0, 0, 108)
+        MiscSection.Size = UDim2.new(1, 0, 1, -146)
+    else
+        DelayPanel.Visible = false
+        DelayPanel.Size = UDim2.new(1, 0, 0, 0)
+        DelayArrow.Text = "▼"
+        ListSection.Position = UDim2.new(0, 0, 0, 48)
+        ListSection.Size = UDim2.new(1, 0, 1, -86)
+        MiscSection.Position = UDim2.new(0, 0, 0, 48)
+        MiscSection.Size = UDim2.new(1, 0, 1, -86)
+    end
+end
+
+local function styleItemRow(btn, stroke, isSelected)
+    if isSelected then
+        btn.BackgroundColor3 = THEME.GoldItem
+        btn.TextColor3 = THEME.TextDark
+        btn.Font = Enum.Font.GothamBold
+        stroke.Color = THEME.Gold
+    else
+        btn.BackgroundColor3 = THEME.BgCard
+        btn.TextColor3 = THEME.TextWhite
+        btn.Font = Enum.Font.GothamSemibold
+        stroke.Color = Color3.fromRGB(44, 44, 52)
+    end
+end
+
+local function rebuildItemList()
+    for _, child in ipairs(ItemScroll:GetChildren()) do
+        if child:IsA("TextButton") then child:Destroy() end
+    end
+    activeItemButtons = {}
+
+    local meta = TAB_META[currentTab]
+    if not meta or not meta.map then return end
+
+    -- Urutkan nama agar rapi
+    local keys = {}
+    for disp in pairs(meta.map) do
+        table.insert(keys, disp)
+    end
+    table.sort(keys)
+
+    local query = string.lower(SearchBox.Text or "")
+    for idx, disp in ipairs(keys) do
+        local val = meta.map[disp]
+        local fullLabel = string.format("[%s] %s  |  %s", meta.tag, disp, val)
+        if query == "" or string.find(string.lower(fullLabel), query, 1, true) then
+            local row = Instance.new("TextButton")
+            row.Parent = ItemScroll
+            row.LayoutOrder = idx
+            row.Size = UDim2.new(1, -2, 0, 26)
+            row.Text = "  " .. fullLabel
+            row.TextSize = 11
+            row.TextXAlignment = Enum.TextXAlignment.Left
+            row.AutoButtonColor = false
+            addCorner(row, 6)
+            local stroke = addStroke(row, Color3.fromRGB(44, 44, 52), 1)
+
+            local selectedTbl = meta.selected
+            local isSel = table.find(selectedTbl, val) ~= nil
+            styleItemRow(row, stroke, isSel)
+
+            row.Activated:Connect(function()
+                local pos = table.find(selectedTbl, val)
+                if pos then
+                    table.remove(selectedTbl, pos)
+                    styleItemRow(row, stroke, false)
+                else
+                    table.insert(selectedTbl, val)
+                    styleItemRow(row, stroke, true)
+                end
+                updateSummaryAndButtons()
+            end)
+
+            table.insert(activeItemButtons, { btn = row, stroke = stroke, val = val })
+        end
+    end
+end
+
+local function switchTab(tabKey)
+    currentTab = tabKey
+    local meta = TAB_META[tabKey]
+
+    for k, info in pairs(sidebarButtons) do
+        local on = (k == tabKey)
+        info.label.TextColor3 = on and THEME.Gold or THEME.TextWhite
+        info.line.Visible = on
+    end
+    for k, info in pairs(pillButtons) do
+        local on = (k == tabKey)
+        info.btn.TextColor3 = on and THEME.Gold or THEME.TextMuted
+        info.stroke.Color = on and THEME.Gold or THEME.StrokeMuted
+        info.stroke.Thickness = on and 1.4 or 1
+    end
+
+    DelayHeaderText.Text = meta.header
+    SelectHeader.Text = meta.selectLbl
+    SearchBox.Text = ""
+
+    local isMisc = (tabKey == "MISC")
+    ListSection.Visible = not isMisc
+    MiscSection.Visible = isMisc
+    SelectAllBtn.Visible = not isMisc
+    ClearBtn.Visible = not isMisc
+
+    if isMisc then
+        StartBtn.Text = "⚡ START ALL"
+        StopBtn.Text = "STOP ALL"
+    else
+        StartBtn.Text = "⚡ START"
+        StopBtn.Text = "STOP"
+        rebuildItemList()
+    end
+    updateSummaryAndButtons()
+end
+
+-- Buat Sidebar Tabs
+local TAB_ORDER = {"FARM", "RESTOCK", "PIG", "MISC"}
+for idx, key in ipairs(TAB_ORDER) do
+    local meta = TAB_META[key]
+    local holder = Instance.new("TextButton")
+    holder.Parent = Sidebar
+    holder.LayoutOrder = idx
+    holder.BackgroundTransparency = 1
+    holder.Size = UDim2.new(1, -12, 0, 30)
+    holder.Text = ""
+
+    local lbl = Instance.new("TextLabel")
+    lbl.Parent = holder
+    lbl.BackgroundTransparency = 1
+    lbl.Size = UDim2.new(1, 0, 1, -4)
+    lbl.Font = Enum.Font.GothamBold
+    lbl.Text = meta.side
+    lbl.TextColor3 = THEME.TextWhite
+    lbl.TextSize = 11
+
+    local underline = Instance.new("Frame")
+    underline.Parent = holder
+    underline.BackgroundColor3 = THEME.Gold
+    underline.BorderSizePixel = 0
+    underline.Position = UDim2.new(0.14, 0, 1, -3)
+    underline.Size = UDim2.new(0.72, 0, 0, 2)
+    underline.Visible = false
+    addCorner(underline, 1)
+
+    holder.Activated:Connect(function() switchTab(key) end)
+    sidebarButtons[key] = { label = lbl, line = underline }
+end
+
+-- Buat Top Pill Tabs + Gear Icon
+for idx, key in ipairs(TAB_ORDER) do
+    local meta = TAB_META[key]
+    local pill = Instance.new("TextButton")
+    pill.Parent = PillBar
+    pill.LayoutOrder = idx
+    pill.BackgroundColor3 = THEME.BgMain
+    pill.Size = UDim2.new(0, 82, 0, 26)
+    pill.Font = Enum.Font.GothamSemibold
+    pill.Text = meta.pill
+    pill.TextColor3 = THEME.TextMuted
+    pill.TextSize = 11
+    pill.AutoButtonColor = false
+    addCorner(pill, 13)
+    local stroke = addStroke(pill, THEME.StrokeMuted, 1)
+    pill.Activated:Connect(function() switchTab(key) end)
+    pillButtons[key] = { btn = pill, stroke = stroke }
+end
+
+local GearPill = Instance.new("TextButton")
+GearPill.Parent = PillBar
+GearPill.LayoutOrder = 99
+GearPill.BackgroundColor3 = THEME.BgMain
+GearPill.Size = UDim2.new(0, 42, 0, 26)
+GearPill.Font = Enum.Font.GothamBold
+GearPill.Text = "⚙"
+GearPill.TextColor3 = THEME.TextMuted
+GearPill.TextSize = 13
+GearPill.AutoButtonColor = false
+addCorner(GearPill, 13)
+addStroke(GearPill, THEME.StrokeMuted, 1)
+GearPill.Activated:Connect(function()
+    delayExpanded = not delayExpanded
+    refreshDelayLayout()
+end)
+
+-- Isi Tab MISC
+createMiscRow("Anti-AFK Kick Protection", "ACTIVE", THEME.BgMain, function(btn)
+    btn.Text = "ACTIVE"
+end)
+createMiscRow("Toggle Delay Settings Panel", "OPEN / CLOSE", THEME.BgMain, function()
+    delayExpanded = not delayExpanded
+    refreshDelayLayout()
+end)
+createMiscRow("Clear All Selected Items", "CLEAR ALL", THEME.BgMain, function()
+    table.clear(SelectedTargets)
+    table.clear(SelectedRestock)
+    table.clear(SelectedFeed)
+    updateSummaryAndButtons()
+end)
+
+-- [[ KONEKSI KONTROL UI ]]
+DelayHeaderBtn.Activated:Connect(function()
+    delayExpanded = not delayExpanded
+    refreshDelayLayout()
+end)
+
+SearchBox:GetPropertyChangedSignal("Text"):Connect(function()
+    rebuildItemList()
+end)
+
+StartBtn.Activated:Connect(function()
+    if currentTab == "FARM" then
+        _G.RHubFarmActive = true
+    elseif currentTab == "RESTOCK" then
+        _G.RHubRestockActive = true
+    elseif currentTab == "PIG" then
+        _G.RHubPigActive = true
+    elseif currentTab == "MISC" then
+        _G.RHubFarmActive = true
+        _G.RHubRestockActive = true
+        _G.RHubPigActive = true
+    end
+    updateSummaryAndButtons()
+end)
+
+StopBtn.Activated:Connect(function()
+    if currentTab == "FARM" then
+        _G.RHubFarmActive = false
+    elseif currentTab == "RESTOCK" then
+        _G.RHubRestockActive = false
+    elseif currentTab == "PIG" then
+        _G.RHubPigActive = false
+    elseif currentTab == "MISC" then
+        _G.RHubFarmActive = false
+        _G.RHubRestockActive = false
+        _G.RHubPigActive = false
+    end
+    updateSummaryAndButtons()
+end)
+
+SelectAllBtn.Activated:Connect(function()
+    local meta = TAB_META[currentTab]
+    if not meta or not meta.map then return end
+    for _, val in pairs(meta.map) do
+        if not table.find(meta.selected, val) then
+            table.insert(meta.selected, val)
+        end
+    end
+    rebuildItemList()
+    updateSummaryAndButtons()
+end)
+
+ClearBtn.Activated:Connect(function()
+    local meta = TAB_META[currentTab]
+    if not meta or not meta.selected then return end
+    table.clear(meta.selected)
+    rebuildItemList()
+    updateSummaryAndButtons()
+end)
+
+-- Minimize & Restore via Tombol Babi Lucu
+MiniButton.Activated:Connect(function()
+    MainFrame.Visible = false
+    FloatingPigBtn.Visible = true
+end)
+
+-- [[ DRAG SYSTEM UNTUK MAINFRAME & FLOATING PIG BUTTON ]]
+local function enableDrag(handle, targetObj, onClickCallback)
+    local dragging = false
+    local dragInput, dragStart, startPos
+    local moved = false
+
+    handle.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            moved = false
+            dragStart = input.Position
+            startPos = targetObj.Position
+            input.Changed:Connect(function()
+                if input.UserInputState == Enum.UserInputState.End then
+                    dragging = false
+                    if not moved and onClickCallback then
+                        onClickCallback()
+                    end
+                end
+            end)
+        end
+    end)
+
+    handle.InputChanged:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+            dragInput = input
+        end
+    end)
+
+    UserInputService.InputChanged:Connect(function(input)
+        if input == dragInput and dragging then
+            local delta = input.Position - dragStart
+            if delta.Magnitude > 6 then
+                moved = true
+            end
+            targetObj.Position = UDim2.new(
+                startPos.X.Scale, startPos.X.Offset + delta.X,
+                startPos.Y.Scale, startPos.Y.Offset + delta.Y
+            )
+        end
+    end)
+end
+
+enableDrag(TopBar, MainFrame, nil)
+enableDrag(FloatingPigBtn, FloatingPigBtn, function()
+    FloatingPigBtn.Visible = false
+    MainFrame.Visible = true
+end)
+
+-- Inisialisasi awal
+refreshDelayLayout()
+switchTab("FARM")
+
+-- [[ LOGIKA FARMING, RESTOCK & PIG FARM ]]
+local function equipItem(itemName)
+    local bp = LocalPlayer:FindFirstChild("Backpack")
+    local char = LocalPlayer.Character
+    if bp and char then
+        local tool = bp:FindFirstChild(itemName)
+        if tool and char:FindFirstChildOfClass("Humanoid") then
+            char.Humanoid:EquipTool(tool)
+            return true
+        end
+    end
+    return char and char:FindFirstChild(itemName) ~= nil
+end
+
+local function instantTeleportTo(root, targetCFrame)
+    if root then
+        root.Velocity = Vector3.new(0, 0, 0)
+        root.CFrame = targetCFrame
+        root.Velocity = Vector3.new(0, 0, 0)
+    end
+end
+
+local function executePerfectHarvest(prompt)
+    if not prompt or not prompt.Enabled then return end
+    task.wait(TELEPORT_DELAY)
+    prompt:InputHoldBegin()
+    task.wait(0.5)
+    prompt:InputHoldEnd()
+    if fireproximityprompt then fireproximityprompt(prompt) end
+    task.wait(MASA_TUNGGU)
+end
+
+-- BYPASS AFK KICK PROTECTOR
+LocalPlayer.Idled:Connect(function()
+    if _G.RHubFarmActive or _G.RHubRestockActive or _G.RHubPigActive then
+        VirtualUser:Button2Down(Vector2.new(0, 0), workspace.CurrentCamera.CFrame)
+        task.wait(0.5)
+        VirtualUser:Button2Up(Vector2.new(0, 0), workspace.CurrentCamera.CFrame)
+    end
+end)
+
+task.spawn(function()
+    while ScreenGui.Parent do
+        task.wait(0.1)
+        local char = LocalPlayer.Character
+        local root = char and char:FindFirstChild("HumanoidRootPart")
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+
+        if _G.RHubFarmActive and #SelectedTargets > 0 and root and hum then
+            local folder = workspace:FindFirstChild("SpawnBahan")
+            if folder then
+                for _, obj in pairs(folder:GetChildren()) do
+                    if table.find(SelectedTargets, obj.Name) then
+                        local prompt = obj:FindFirstChildWhichIsA("ProximityPrompt", true)
+                        if prompt and prompt.Enabled and prompt.Parent then
+                            local part = prompt.Parent:IsA("BasePart") and prompt.Parent or obj:FindFirstChildWhichIsA("BasePart", true)
+                            if part and _G.RHubFarmActive then
+                                instantTeleportTo(root, part.CFrame)
+                                executePerfectHarvest(prompt)
+                                break
+                            end
+                        end
+                    end
+                end
+            end
+        end
+
+        if _G.RHubRestockActive and #SelectedRestock > 0 and root and hum then
+            local kios = workspace:FindFirstChild("Kios_" .. LocalPlayer.Name)
+            if kios then
+                for i = 1, 12 do
+                    local slot = kios:FindFirstChild("slot" .. i) or kios:FindFirstChild("slot " .. i)
+                    if slot then
+                        local prompt = slot:FindFirstChildWhichIsA("ProximityPrompt", true)
+                        if prompt and prompt.Enabled then
+                            local breakLoop = false
+                            for _, toolName in ipairs(SelectedRestock) do
+                                if equipItem(toolName) then
+                                    local targetPart = slot:IsA("BasePart") and slot or slot:FindFirstChildWhichIsA("BasePart", true)
+                                    if targetPart and _G.RHubRestockActive then
+                                        instantTeleportTo(root, targetPart.CFrame)
+                                        executePerfectHarvest(prompt)
+                                        breakLoop = true
+                                        break
+                                    end
+                                end
+                            end
+                            if breakLoop then break end
+                        end
+                    end
+                end
+            end
+        end
+
+        if _G.RHubPigActive and root and hum then
+            local kandang = workspace:FindFirstChild("KandangBabi_" .. LocalPlayer.UserId) or workspace:FindFirstChild("KandangBabi_" .. LocalPlayer.Name)
+            if kandang then
+                local tempatMakan = kandang:FindFirstChild("TempatMakan") or kandang:FindFirstChild("Tempat Makan")
+                if tempatMakan and #SelectedFeed > 0 then
+                    local pakanPrompt = tempatMakan:FindFirstChildWhichIsA("ProximityPrompt", true)
+                    if pakanPrompt then
+                        local textStatus = pakanPrompt.ObjectText or ""
+                        if string.find(textStatus, "0/10") or textStatus == "" then
+                            local breakFeed = false
+                            for _, foodName in ipairs(SelectedFeed) do
+                                if equipItem(foodName) then
+                                    local pmPart = tempatMakan:IsA("BasePart") and tempatMakan or tempatMakan:FindFirstChildWhichIsA("BasePart", true)
+                                    if pmPart and _G.RHubPigActive then
+                                        instantTeleportTo(root, pmPart.CFrame)
+                                        while pakanPrompt.Enabled and _G.RHubPigActive and not string.find(pakanPrompt.ObjectText, "10/10") do
+                                            executePerfectHarvest(pakanPrompt)
+                                            task.wait(0.1)
+                                            if not equipItem(foodName) then break end
+                                        end
+                                        breakFeed = true
+                                    end
+                                    break
+                                end
+                            end
+                            if breakFeed then task.wait(0.1) end
+                        end
+                    end
+                end
+
+                for _, babi in pairs(kandang:GetChildren()) do
+                    if string.find(string.lower(babi.Name), "babi") or babi:FindFirstChild("Fase") then
+                        local statusFase = babi:FindFirstChild("Fase") or babi:FindFirstChild("Status")
+                        if statusFase then
+                            local faseValue = tostring(statusFase.Value)
+                            if string.find(string.lower(faseValue), "dewasa") or string.find(string.lower(babi.Name), "dewasa") then
+                                local panenPrompt = babi:FindFirstChildWhichIsA("ProximityPrompt", true)
+                                if panenPrompt and panenPrompt.Enabled then
+                                    local babiPart = babi:IsA("BasePart") and babi or babi:FindFirstChildWhichIsA("BasePart", true)
+                                    if babiPart and _G.RHubPigActive then
+                                        instantTeleportTo(root, babiPart.CFrame)
+                                        executePerfectHarvest(panenPrompt)
+                                        break
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+end)
