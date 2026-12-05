@@ -1,4 +1,4 @@
--- [[ R-HUB - TELEPORT INSTAN + RESTOCK & PIG FARM ]]
+-- [[ R-HUB - TELEPORT INSTAN + CRAFT FARM + RESTOCK & PIG FARM ]]
 if not game:IsLoaded() then game.Loaded:Wait() end
 local Players = game:GetService("Players")
 local LocalPlayer = Players.LocalPlayer
@@ -9,6 +9,7 @@ if PlayerGui:FindFirstChild("AlitHubUI") then PlayerGui.AlitHubUI:Destroy() end
 if PlayerGui:FindFirstChild("RHubUI") then PlayerGui.RHubUI:Destroy() end
 
 _G.AlitHubFarmActive = false
+_G.AlitHubCraftActive = false
 _G.AlitHubRestockActive = false
 _G.AlitHubPigActive = false
 local sessionToken = {}
@@ -20,6 +21,19 @@ local TARGET_MAPPING = {
     ["Jamur Kuburan"] = "Spawn_JamurKuburan", ["Kemenyan"] = "Spawn_Kemenyan",
     ["Kepiting Sungai"] = "Spawn_KepitingSungai", ["Melati"] = "Spawn_Melati"
 }
+
+local CRAFT_MAPPING = {
+    ["Batu Besar"] = "BatuBesar",
+    ["Batu Sedang"] = "BatuSedang",
+    ["Batu Kecil"] = "BatuKecil",
+    ["Pohon Besar"] = "PohonBesar",
+    ["Pohon Sedang"] = "PohonSedang",
+    ["Pohon Kecil"] = "PohonKecil"
+}
+
+-- Urutan prioritas dari kualitas tertinggi ke terendah (ReplicatedStorage.Tool)
+local PICKAXE_ORDER = {"BeliungArwah", "BeliungBesi", "BeliungKayu"}
+local AXE_ORDER = {"KapakArwah", "KapakBesi", "KapakKayu"}
 
 local RESTOCK_MAPPING = {
     ["Kopi Kemenyan"] = "KopiKemenyan",
@@ -46,12 +60,12 @@ local RESTOCK_MAPPING = {
 
 local FEED_MAPPING = { ["Jamur Rebus"] = "JamurRebus", ["Pisang Raja Rebus"] = "PisangRajaRebus" }
 
-local SelectedTargets, SelectedRestock, SelectedFeed = {}, {}, {}
+local SelectedTargets, SelectedCraft, SelectedRestock, SelectedFeed = {}, {}, {}, {}
 local TELEPORT_DELAY = 0.2
 local MASA_TUNGGU = 2.5
 local liveStatusText = "Idle"
 
--- [[ PALET TEMA R-HUB (MIRIP FOTO 99%) ]]
+-- [[ PALET TEMA R-HUB ]]
 local THEME = {
     BgMain      = Color3.fromRGB(12, 12, 14),
     BgCard      = Color3.fromRGB(22, 22, 26),
@@ -279,7 +293,7 @@ end
 makeNostril(4)
 makeNostril(9)
 
--- [[ BODY LAYOUT (SIDEBAR KIRI + KONTEN KANAN) ]]
+-- [[ BODY LAYOUT ]]
 local BodyFrame = Instance.new("Frame")
 BodyFrame.Parent = MainFrame
 BodyFrame.BackgroundTransparency = 1
@@ -325,7 +339,7 @@ local PillLayout = Instance.new("UIListLayout", PillBar)
 PillLayout.FillDirection = Enum.FillDirection.Horizontal
 PillLayout.VerticalAlignment = Enum.VerticalAlignment.Center
 PillLayout.SortOrder = Enum.SortOrder.LayoutOrder
-PillLayout.Padding = UDim.new(0, 6)
+PillLayout.Padding = UDim.new(0, 5)
 
 -- Content Inner
 local ContentInner = Instance.new("Frame")
@@ -370,7 +384,7 @@ SummaryLabel.BackgroundTransparency = 1
 SummaryLabel.Position = UDim2.new(0, 4, 0, 30)
 SummaryLabel.Size = UDim2.new(1, -8, 0, 16)
 SummaryLabel.Font = Enum.Font.GothamSemibold
-SummaryLabel.Text = "Farm: OFF (0) | Stock: OFF (0) | Pig: OFF (0) | Idle"
+SummaryLabel.Text = "F:OFF(0) | C:OFF(0) | S:OFF(0) | P:OFF(0) | Idle"
 SummaryLabel.TextColor3 = THEME.TextMuted
 SummaryLabel.TextSize = 10
 SummaryLabel.TextXAlignment = Enum.TextXAlignment.Left
@@ -590,25 +604,28 @@ local pillButtons = {}
 local suppressSearch = false
 
 local TAB_META = {
-    FARM    = { side = "AUTO FARM", pill = "Main Farm", header = "( Auto Farm ) Delay Settings", selectLbl = "Select Target (Auto Farm)", tag = "Farm",    map = TARGET_MAPPING,  selected = SelectedTargets },
-    RESTOCK = { side = "RESTOCK",   pill = "Restock",   header = "( Restock ) Delay Settings",   selectLbl = "Select Item (Restock)",     tag = "Restock", map = RESTOCK_MAPPING, selected = SelectedRestock },
-    PIG     = { side = "PIG FARM",  pill = "Pig Farm",  header = "( Pig Farm ) Delay Settings",  selectLbl = "Select Feed (Pig Farm)",    tag = "Feed",    map = FEED_MAPPING,    selected = SelectedFeed },
-    MISC    = { side = "MISC",      pill = "Config",    header = "( Config ) Global Settings",   selectLbl = "Settings",                  tag = "Misc",    map = nil,             selected = nil },
+    FARM    = { side = "AUTO FARM",  pill = "Main Farm",  header = "( Auto Farm ) Delay Settings",  selectLbl = "Select Target (SpawnBahan)",     tag = "Farm",    map = TARGET_MAPPING,  selected = SelectedTargets },
+    CRAFT   = { side = "CRAFT FARM", pill = "Craft Farm", header = "( Craft Farm ) Delay Settings", selectLbl = "Select Target (BahanCraft)",     tag = "Craft",   map = CRAFT_MAPPING,   selected = SelectedCraft },
+    RESTOCK = { side = "RESTOCK",    pill = "Restock",    header = "( Restock ) Delay Settings",    selectLbl = "Select Item (Restock)",          tag = "Restock", map = RESTOCK_MAPPING, selected = SelectedRestock },
+    PIG     = { side = "PIG FARM",   pill = "Pig Farm",   header = "( Pig Farm ) Delay Settings",   selectLbl = "Select Feed (Pig Farm)",         tag = "Feed",    map = FEED_MAPPING,    selected = SelectedFeed },
+    MISC    = { side = "MISC",       pill = "Config",     header = "( Config ) Global Settings",    selectLbl = "Settings",                       tag = "Misc",    map = nil,             selected = nil },
 }
 
 local function updateSummaryAndButtons()
     local fTxt = _G.AlitHubFarmActive and "ON" or "OFF"
+    local cTxt = _G.AlitHubCraftActive and "ON" or "OFF"
     local rTxt = _G.AlitHubRestockActive and "ON" or "OFF"
     local pTxt = _G.AlitHubPigActive and "ON" or "OFF"
     SummaryLabel.Text = string.format(
-        "Farm:%s(%d) | Stock:%s(%d) | Pig:%s(%d) | %s",
-        fTxt, #SelectedTargets, rTxt, #SelectedRestock, pTxt, #SelectedFeed, liveStatusText
+        "F:%s(%d) | C:%s(%d) | S:%s(%d) | P:%s(%d) | %s",
+        fTxt, #SelectedTargets, cTxt, #SelectedCraft, rTxt, #SelectedRestock, pTxt, #SelectedFeed, liveStatusText
     )
 
     local isActive = (currentTab == "FARM" and _G.AlitHubFarmActive)
+        or (currentTab == "CRAFT" and _G.AlitHubCraftActive)
         or (currentTab == "RESTOCK" and _G.AlitHubRestockActive)
         or (currentTab == "PIG" and _G.AlitHubPigActive)
-        or (currentTab == "MISC" and (_G.AlitHubFarmActive or _G.AlitHubRestockActive or _G.AlitHubPigActive))
+        or (currentTab == "MISC" and (_G.AlitHubFarmActive or _G.AlitHubCraftActive or _G.AlitHubRestockActive or _G.AlitHubPigActive))
 
     if isActive then
         StartBtn.BackgroundColor3 = THEME.GoldItem
@@ -751,14 +768,14 @@ local function switchTab(tabKey)
     updateSummaryAndButtons()
 end
 
-local TAB_ORDER = {"FARM", "RESTOCK", "PIG", "MISC"}
+local TAB_ORDER = {"FARM", "CRAFT", "RESTOCK", "PIG", "MISC"}
 for idx, key in ipairs(TAB_ORDER) do
     local meta = TAB_META[key]
     local holder = Instance.new("TextButton")
     holder.Parent = Sidebar
     holder.LayoutOrder = idx
     holder.BackgroundTransparency = 1
-    holder.Size = UDim2.new(1, -12, 0, 30)
+    holder.Size = UDim2.new(1, -12, 0, 28)
     holder.Text = ""
 
     local lbl = Instance.new("TextLabel")
@@ -789,11 +806,11 @@ for idx, key in ipairs(TAB_ORDER) do
     pill.Parent = PillBar
     pill.LayoutOrder = idx
     pill.BackgroundColor3 = THEME.BgMain
-    pill.Size = UDim2.new(0, 82, 0, 26)
+    pill.Size = UDim2.new(0, 68, 0, 26)
     pill.Font = Enum.Font.GothamSemibold
     pill.Text = meta.pill
     pill.TextColor3 = THEME.TextMuted
-    pill.TextSize = 11
+    pill.TextSize = 10
     pill.AutoButtonColor = false
     addCorner(pill, 13)
     local stroke = addStroke(pill, THEME.StrokeMuted, 1)
@@ -805,7 +822,7 @@ local GearPill = Instance.new("TextButton")
 GearPill.Parent = PillBar
 GearPill.LayoutOrder = 99
 GearPill.BackgroundColor3 = THEME.BgMain
-GearPill.Size = UDim2.new(0, 42, 0, 26)
+GearPill.Size = UDim2.new(0, 32, 0, 26)
 GearPill.Font = Enum.Font.GothamBold
 GearPill.Text = "⚙"
 GearPill.TextColor3 = THEME.TextMuted
@@ -827,6 +844,7 @@ createMiscRow("Toggle Delay Settings Panel", "OPEN / CLOSE", function()
 end)
 createMiscRow("Clear All Selected Items", "CLEAR ALL", function()
     clearTable(SelectedTargets)
+    clearTable(SelectedCraft)
     clearTable(SelectedRestock)
     clearTable(SelectedFeed)
     updateSummaryAndButtons()
@@ -847,6 +865,9 @@ StartBtn.MouseButton1Click:Connect(function()
     if currentTab == "FARM" then
         _G.AlitHubFarmActive = true
         liveStatusText = (#SelectedTargets > 0) and "Farm Running" or "Pilih target dulu!"
+    elseif currentTab == "CRAFT" then
+        _G.AlitHubCraftActive = true
+        liveStatusText = (#SelectedCraft > 0) and "Craft Running" or "Pilih batu/pohon!"
     elseif currentTab == "RESTOCK" then
         _G.AlitHubRestockActive = true
         liveStatusText = (#SelectedRestock > 0) and "Restock Running" or "Pilih item dulu!"
@@ -855,6 +876,7 @@ StartBtn.MouseButton1Click:Connect(function()
         liveStatusText = "Pig Running"
     elseif currentTab == "MISC" then
         _G.AlitHubFarmActive = true
+        _G.AlitHubCraftActive = true
         _G.AlitHubRestockActive = true
         _G.AlitHubPigActive = true
         liveStatusText = "All Running"
@@ -865,16 +887,19 @@ end)
 StopBtn.MouseButton1Click:Connect(function()
     if currentTab == "FARM" then
         _G.AlitHubFarmActive = false
+    elseif currentTab == "CRAFT" then
+        _G.AlitHubCraftActive = false
     elseif currentTab == "RESTOCK" then
         _G.AlitHubRestockActive = false
     elseif currentTab == "PIG" then
         _G.AlitHubPigActive = false
     elseif currentTab == "MISC" then
         _G.AlitHubFarmActive = false
+        _G.AlitHubCraftActive = false
         _G.AlitHubRestockActive = false
         _G.AlitHubPigActive = false
     end
-    if not (_G.AlitHubFarmActive or _G.AlitHubRestockActive or _G.AlitHubPigActive) then
+    if not (_G.AlitHubFarmActive or _G.AlitHubCraftActive or _G.AlitHubRestockActive or _G.AlitHubPigActive) then
         liveStatusText = "Idle"
     end
     updateSummaryAndButtons()
@@ -905,7 +930,7 @@ MiniButton.MouseButton1Click:Connect(function()
     FloatingPigBtn.Visible = true
 end)
 
--- [[ DRAG WINDOW HANYA DI TOPBAR AGAR TIDAK MENGGANGGU TOMBOL ]]
+-- [[ DRAG SYSTEM ]]
 local dragToggle, dragInput, dragStart, startPos
 TopBar.InputBegan:Connect(function(input)
     if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
@@ -929,7 +954,6 @@ UserInputService.InputChanged:Connect(function(input)
     end
 end)
 
--- Drag & Klik untuk Tombol Mengambang Babi Lucu
 local pigDragToggle, pigDragInput, pigDragStart, pigStartPos, pigMoved
 FloatingPigBtn.InputBegan:Connect(function(input)
     if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
@@ -964,7 +988,7 @@ end)
 refreshDelayLayout()
 switchTab("FARM")
 
--- [[ LOGIKA AUTO FARMING ASLI ]]
+-- [[ LOGIKA AUTO FARMING ]]
 local function equipItem(itemName)
     local bp = LocalPlayer:FindFirstChild("Backpack")
     local char = LocalPlayer.Character
@@ -973,6 +997,31 @@ local function equipItem(itemName)
         if tool and char:FindFirstChildOfClass("Humanoid") then char.Humanoid:EquipTool(tool); return true end
     end
     return char and char:FindFirstChild(itemName) ~= nil
+end
+
+-- Memilih & equip tool terbaik dari daftar kualitas tertinggi ke terendah
+local function equipBestTool(priorityList)
+    local char = LocalPlayer.Character
+    local bp = LocalPlayer:FindFirstChild("Backpack")
+    if not char then return nil end
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    if not hum then return nil end
+
+    for _, toolName in ipairs(priorityList) do
+        local equipped = char:FindFirstChild(toolName)
+        if equipped and equipped:IsA("Tool") then
+            return equipped
+        end
+        if bp then
+            local owned = bp:FindFirstChild(toolName)
+            if owned and owned:IsA("Tool") then
+                hum:EquipTool(owned)
+                task.wait(0.05)
+                return char:FindFirstChild(toolName) or owned
+            end
+        end
+    end
+    return nil
 end
 
 local function instantTeleportTo(root, targetCFrame)
@@ -997,9 +1046,25 @@ local function executePerfectHarvest(prompt)
     task.wait(MASA_TUNGGU)
 end
 
+local function getCraftTargetPart(obj)
+    if obj:IsA("BasePart") then return obj end
+    if obj:IsA("Model") and obj.PrimaryPart then return obj.PrimaryPart end
+    return obj:FindFirstChildWhichIsA("BasePart", true)
+end
+
+local function getCraftHealthValue(obj)
+    return obj:FindFirstChild("Health") or obj:FindFirstChild("HP") or obj:FindFirstChild("Darah")
+end
+
+local function getStandCFrame(targetPart)
+    local offsetDist = math.min(math.max(targetPart.Size.X, targetPart.Size.Z) * 0.5 + 2.5, 9)
+    local standPos = targetPart.Position + Vector3.new(0, 1, offsetDist)
+    return CFrame.lookAt(standPos, Vector3.new(targetPart.Position.X, standPos.Y, targetPart.Position.Z))
+end
+
 -- BYPASS AFK KICK PROTECTOR
 LocalPlayer.Idled:Connect(function()
-    if _G.AlitHubFarmActive or _G.AlitHubRestockActive or _G.AlitHubPigActive then
+    if _G.AlitHubFarmActive or _G.AlitHubCraftActive or _G.AlitHubRestockActive or _G.AlitHubPigActive then
         local vu = game:GetService("VirtualUser")
         vu:Button2Down(Vector2.new(0,0), workspace.CurrentCamera.CFrame); task.wait(0.5); vu:Button2Up(Vector2.new(0,0), workspace.CurrentCamera.CFrame)
     end
@@ -1012,6 +1077,7 @@ task.spawn(function()
         local root = char and char:FindFirstChild("HumanoidRootPart")
         local hum = char and char:FindFirstChildOfClass("Humanoid")
 
+        -- 1. AUTO FARM SPAWNBAHAN
         if _G.AlitHubFarmActive and #SelectedTargets > 0 and root and hum then
             local folder = workspace:FindFirstChild("SpawnBahan")
             if folder then
@@ -1031,6 +1097,62 @@ task.spawn(function()
             end
         end
 
+        -- 2. AUTO CRAFT FARM (BATU & POHON DI workspace.BahanCraft)
+        if _G.AlitHubCraftActive and #SelectedCraft > 0 and root and hum then
+            local craftFolder = workspace:FindFirstChild("BahanCraft")
+            if craftFolder then
+                for _, obj in pairs(craftFolder:GetChildren()) do
+                    if table.find(SelectedCraft, obj.Name) then
+                        local targetPart = getCraftTargetPart(obj)
+                        local hpVal = getCraftHealthValue(obj)
+                        local isAlive = not (hpVal and tonumber(hpVal.Value) and tonumber(hpVal.Value) <= 0)
+
+                        if targetPart and isAlive then
+                            local origTransp = targetPart.Transparency
+                            local toolOrder = string.find(string.lower(obj.Name), "batu") and PICKAXE_ORDER or AXE_ORDER
+                            local tool = equipBestTool(toolOrder)
+
+                            if tool and _G.AlitHubCraftActive then
+                                instantTeleportTo(root, getStandCFrame(targetPart))
+                                task.wait(TELEPORT_DELAY)
+
+                                local swings = 0
+                                while _G.AlitHubCraftActive
+                                    and _G.RHubSessionToken == sessionToken
+                                    and obj.Parent == craftFolder
+                                    and targetPart.Parent
+                                    and swings < 80 do
+
+                                    if not root or not root.Parent or not hum or hum.Health <= 0 then break end
+                                    if hpVal and tonumber(hpVal.Value) and tonumber(hpVal.Value) <= 0 then break end
+                                    if origTransp < 1 and targetPart.Transparency >= 1 then break end
+
+                                    local activeTool = equipBestTool(toolOrder)
+                                    if not activeTool then break end
+
+                                    instantTeleportTo(root, getStandCFrame(targetPart))
+                                    pcall(function() activeTool:Activate() end)
+                                    pcall(function()
+                                        local vu = game:GetService("VirtualUser")
+                                        vu:Button1Down(Vector2.new(0, 0), workspace.CurrentCamera.CFrame)
+                                        task.wait(0.05)
+                                        vu:Button1Up(Vector2.new(0, 0), workspace.CurrentCamera.CFrame)
+                                    end)
+
+                                    swings = swings + 1
+                                    task.wait(0.25)
+                                end
+
+                                task.wait(MASA_TUNGGU)
+                                break
+                            end
+                        end
+                    end
+                end
+            end
+        end
+
+        -- 3. AUTO RESTOCK
         if _G.AlitHubRestockActive and #SelectedRestock > 0 and root and hum then
             local kios = workspace:FindFirstChild("Kios_" .. LocalPlayer.Name)
             if kios then
@@ -1058,6 +1180,7 @@ task.spawn(function()
             end
         end
 
+        -- 4. AUTO PIG FARM
         if _G.AlitHubPigActive and root and hum then
             local kandang = workspace:FindFirstChild("KandangBabi_" .. LocalPlayer.UserId) or workspace:FindFirstChild("KandangBabi_" .. LocalPlayer.Name)
             if kandang then
