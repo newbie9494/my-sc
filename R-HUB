@@ -1,8 +1,9 @@
--- [[ R-HUB - TELEPORT INSTAN + CRAFT FARM + RESTOCK & PIG FARM ]]
+-- [[ R-HUB - TELEPORT INSTAN + CRAFT FARM (BahanCraft) + RESTOCK & PIG FARM ]]
 if not game:IsLoaded() then game.Loaded:Wait() end
 local Players = game:GetService("Players")
-local LocalPlayer = Players.LocalPlayer
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local UserInputService = game:GetService("UserInputService")
+local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui", 10)
 
 if PlayerGui:FindFirstChild("AlitHubUI") then PlayerGui.AlitHubUI:Destroy() end
@@ -31,9 +32,9 @@ local CRAFT_MAPPING = {
     ["Pohon Kecil"] = "PohonKecil"
 }
 
--- Urutan prioritas dari kualitas tertinggi ke terendah (ReplicatedStorage.Tool)
-local PICKAXE_ORDER = {"BeliungArwah", "BeliungBesi", "BeliungKayu"}
-local AXE_ORDER = {"KapakArwah", "KapakBesi", "KapakKayu"}
+-- Prioritas kualitas tool tertinggi ke terendah
+local PICKAXE_ORDER = {"BeliungArwahL", "BeliungArwah", "BeliungBesi", "BeliungKayu"}
+local AXE_ORDER = {"KapakArwahL", "KapakArwah", "KapakBesi", "KapakKayu"}
 
 local RESTOCK_MAPPING = {
     ["Kopi Kemenyan"] = "KopiKemenyan",
@@ -64,6 +65,44 @@ local SelectedTargets, SelectedCraft, SelectedRestock, SelectedFeed = {}, {}, {}
 local TELEPORT_DELAY = 0.2
 local MASA_TUNGGU = 2.5
 local liveStatusText = "Idle"
+
+-- [[ DETEKSI REMOTE TambangFx VIA ATRIBUT LID (TANPA require RemoteRegistry) ]]
+local TambangFxRemote = nil
+local serverAutoSwinging = false
+local lastTumbangNodeId = nil
+
+local function hookTambangFx(remote)
+    if not remote or remote == TambangFxRemote then return end
+    TambangFxRemote = remote
+    remote.OnClientEvent:Connect(function(args)
+        if _G.RHubSessionToken ~= sessionToken or type(args) ~= "table" then return end
+        if args.fx == "auto" and args.pemukulId == LocalPlayer.UserId then
+            serverAutoSwinging = (args.aktif == true)
+        elseif args.fx == "tumbang" and args.nodeId ~= nil then
+            lastTumbangNodeId = args.nodeId
+        end
+    end)
+end
+
+local function findTambangFx()
+    if TambangFxRemote and TambangFxRemote.Parent then
+        return TambangFxRemote
+    end
+    for _, desc in ipairs(ReplicatedStorage:GetDescendants()) do
+        if desc:IsA("RemoteEvent") and desc:GetAttribute("LID") == "TambangFx" then
+            hookTambangFx(desc)
+            return desc
+        end
+    end
+    return nil
+end
+
+findTambangFx()
+ReplicatedStorage.DescendantAdded:Connect(function(desc)
+    if _G.RHubSessionToken == sessionToken and desc:IsA("RemoteEvent") and desc:GetAttribute("LID") == "TambangFx" then
+        hookTambangFx(desc)
+    end
+end)
 
 -- [[ PALET TEMA R-HUB ]]
 local THEME = {
@@ -454,7 +493,7 @@ SelectHeader.BackgroundTransparency = 1
 SelectHeader.Position = UDim2.new(0, 4, 0, 0)
 SelectHeader.Size = UDim2.new(1, -8, 0, 16)
 SelectHeader.Font = Enum.Font.Gotham
-SelectHeader.Text = "Select Target (Auto Farm)"
+SelectHeader.Text = "Select Target (SpawnBahan)"
 SelectHeader.TextColor3 = THEME.TextMuted
 SelectHeader.TextSize = 11
 SelectHeader.TextXAlignment = Enum.TextXAlignment.Left
@@ -642,6 +681,11 @@ local function updateSummaryAndButtons()
         StopBtn.TextColor3 = THEME.TextMuted
         if StopStroke then StopStroke.Color = THEME.StrokeMuted end
     end
+end
+
+local function setLiveStatus(msg)
+    liveStatusText = msg
+    pcall(updateSummaryAndButtons)
 end
 
 local function refreshDelayLayout()
@@ -999,8 +1043,8 @@ local function equipItem(itemName)
     return char and char:FindFirstChild(itemName) ~= nil
 end
 
--- Memilih & equip tool terbaik dari daftar kualitas tertinggi ke terendah
-local function equipBestTool(priorityList)
+-- Memilih tool terbaik (Arwah -> Besi -> Kayu) sesuai jenis Batu / Pohon
+local function equipBestTool(priorityList, targetJenis)
     local char = LocalPlayer.Character
     local bp = LocalPlayer:FindFirstChild("Backpack")
     if not char then return nil end
@@ -1020,6 +1064,30 @@ local function equipBestTool(priorityList)
                 return char:FindFirstChild(toolName) or owned
             end
         end
+    end
+
+    -- Fallback berdasarkan atribut AlatTambang + Jenis + Tier tertinggi
+    local bestTool, bestTier = nil, -1
+    local function scanContainer(container)
+        if not container then return end
+        for _, item in ipairs(container:GetChildren()) do
+            if item:IsA("Tool") and item:GetAttribute("AlatTambang") and item:GetAttribute("Jenis") == targetJenis then
+                local tier = tonumber(item:GetAttribute("Tier")) or 0
+                if tier > bestTier then
+                    bestTier = tier
+                    bestTool = item
+                end
+            end
+        end
+    end
+    scanContainer(char)
+    scanContainer(bp)
+    if bestTool then
+        if bestTool.Parent ~= char then
+            hum:EquipTool(bestTool)
+            task.wait(0.05)
+        end
+        return bestTool
     end
     return nil
 end
@@ -1046,20 +1114,27 @@ local function executePerfectHarvest(prompt)
     task.wait(MASA_TUNGGU)
 end
 
-local function getCraftTargetPart(obj)
-    if obj:IsA("BasePart") then return obj end
-    if obj:IsA("Model") and obj.PrimaryPart then return obj.PrimaryPart end
-    return obj:FindFirstChildWhichIsA("BasePart", true)
+local function getPromptWorldPos(obj, prompt)
+    local p = prompt and prompt.Parent
+    if p and p:IsA("Attachment") then
+        return p.WorldPosition
+    elseif p and p:IsA("BasePart") then
+        return p.Position
+    end
+    local part = obj:IsA("BasePart") and obj or (obj:IsA("Model") and obj.PrimaryPart) or obj:FindFirstChildWhichIsA("BasePart", true)
+    return part and part.Position or nil
 end
 
-local function getCraftHealthValue(obj)
-    return obj:FindFirstChild("Health") or obj:FindFirstChild("HP") or obj:FindFirstChild("Darah")
-end
-
-local function getStandCFrame(targetPart)
-    local offsetDist = math.min(math.max(targetPart.Size.X, targetPart.Size.Z) * 0.5 + 2.5, 9)
-    local standPos = targetPart.Position + Vector3.new(0, 1, offsetDist)
-    return CFrame.lookAt(standPos, Vector3.new(targetPart.Position.X, standPos.Y, targetPart.Position.Z))
+local function triggerTebangPrompt(prompt)
+    if not prompt or not prompt.Enabled then return end
+    local holdDur = tonumber(prompt.HoldDuration) or 0.3
+    prompt:InputHoldBegin()
+    task.wait(math.max(holdDur + 0.15, 0.45))
+    prompt:InputHoldEnd()
+    task.wait(0.1)
+    if not serverAutoSwinging and fireproximityprompt and prompt.Enabled then
+        pcall(function() fireproximityprompt(prompt) end)
+    end
 end
 
 -- BYPASS AFK KICK PROTECTOR
@@ -1099,56 +1174,91 @@ task.spawn(function()
 
         -- 2. AUTO CRAFT FARM (BATU & POHON DI workspace.BahanCraft)
         if _G.AlitHubCraftActive and #SelectedCraft > 0 and root and hum then
+            findTambangFx()
             local craftFolder = workspace:FindFirstChild("BahanCraft")
             if craftFolder then
+                local foundNode = false
                 for _, obj in pairs(craftFolder:GetChildren()) do
-                    if table.find(SelectedCraft, obj.Name) then
-                        local targetPart = getCraftTargetPart(obj)
-                        local hpVal = getCraftHealthValue(obj)
-                        local isAlive = not (hpVal and tonumber(hpVal.Value) and tonumber(hpVal.Value) <= 0)
+                    if table.find(SelectedCraft, obj.Name) and obj:GetAttribute("Tumbang") ~= true then
+                        local prompt = obj:FindFirstChildWhichIsA("ProximityPrompt", true)
+                        if prompt and prompt.Enabled then
+                            local promptPos = getPromptWorldPos(obj, prompt)
+                            if promptPos then
+                                local jenis = obj:GetAttribute("Jenis") or (string.find(string.lower(obj.Name), "batu") and "Batu" or "Pohon")
+                                local toolOrder = (jenis == "Batu") and PICKAXE_ORDER or AXE_ORDER
+                                local tool = equipBestTool(toolOrder, jenis)
 
-                        if targetPart and isAlive then
-                            local origTransp = targetPart.Transparency
-                            local toolOrder = string.find(string.lower(obj.Name), "batu") and PICKAXE_ORDER or AXE_ORDER
-                            local tool = equipBestTool(toolOrder)
+                                if tool and _G.AlitHubCraftActive then
+                                    foundNode = true
+                                    setLiveStatus("Mining " .. obj.Name)
 
-                            if tool and _G.AlitHubCraftActive then
-                                instantTeleportTo(root, getStandCFrame(targetPart))
-                                task.wait(TELEPORT_DELAY)
+                                    -- Nonaktifkan CanCollide lokal sementara agar karakter tidak terpental dari box PohonBesar
+                                    local savedCollide = {}
+                                    for _, bp in ipairs(obj:GetDescendants()) do
+                                        if bp:IsA("BasePart") and bp.CanCollide then
+                                            savedCollide[bp] = true
+                                            bp.CanCollide = false
+                                        end
+                                    end
 
-                                local swings = 0
-                                while _G.AlitHubCraftActive
-                                    and _G.RHubSessionToken == sessionToken
-                                    and obj.Parent == craftFolder
-                                    and targetPart.Parent
-                                    and swings < 80 do
+                                    local standCF = CFrame.lookAt(
+                                        promptPos + Vector3.new(0, 2.5, 2.5),
+                                        Vector3.new(promptPos.X, promptPos.Y + 2.5, promptPos.Z)
+                                    )
+                                    instantTeleportTo(root, standCF)
+                                    task.wait(TELEPORT_DELAY)
 
-                                    if not root or not root.Parent or not hum or hum.Health <= 0 then break end
-                                    if hpVal and tonumber(hpVal.Value) and tonumber(hpVal.Value) <= 0 then break end
-                                    if origTransp < 1 and targetPart.Transparency >= 1 then break end
+                                    serverAutoSwinging = false
+                                    lastTumbangNodeId = nil
+                                    local nodeId = obj:GetAttribute("NodeId")
+                                    triggerTebangPrompt(prompt)
 
-                                    local activeTool = equipBestTool(toolOrder)
-                                    if not activeTool then break end
+                                    local ticks = 0
+                                    while _G.AlitHubCraftActive
+                                        and _G.RHubSessionToken == sessionToken
+                                        and obj.Parent == craftFolder
+                                        and obj:GetAttribute("Tumbang") ~= true
+                                        and ticks < 450 do
 
-                                    instantTeleportTo(root, getStandCFrame(targetPart))
-                                    pcall(function() activeTool:Activate() end)
-                                    pcall(function()
-                                        local vu = game:GetService("VirtualUser")
-                                        vu:Button1Down(Vector2.new(0, 0), workspace.CurrentCamera.CFrame)
-                                        task.wait(0.05)
-                                        vu:Button1Up(Vector2.new(0, 0), workspace.CurrentCamera.CFrame)
-                                    end)
+                                        if not root or not root.Parent or not hum or hum.Health <= 0 then break end
+                                        if nodeId ~= nil and lastTumbangNodeId == nodeId then break end
+                                        if not prompt.Enabled and not serverAutoSwinging and ticks > 5 then break end
 
-                                    swings = swings + 1
-                                    task.wait(0.25)
+                                        equipBestTool(toolOrder, jenis)
+
+                                        if (root.Position - promptPos).Magnitude > 6 then
+                                            instantTeleportTo(root, standCF)
+                                        end
+
+                                        if ticks == 15 and not serverAutoSwinging and prompt.Enabled then
+                                            triggerTebangPrompt(prompt)
+                                        end
+
+                                        ticks = ticks + 1
+                                        task.wait(0.1)
+                                    end
+
+                                    for bp in pairs(savedCollide) do
+                                        if bp and bp.Parent then
+                                            bp.CanCollide = true
+                                        end
+                                    end
+
+                                    setLiveStatus("Craft Running")
+                                    task.wait(MASA_TUNGGU)
+                                    break
+                                elseif not tool then
+                                    setLiveStatus("Butuh " .. (jenis == "Batu" and "Beliung!" or "Kapak!"))
                                 end
-
-                                task.wait(MASA_TUNGGU)
-                                break
                             end
                         end
                     end
                 end
+                if not foundNode and _G.AlitHubCraftActive then
+                    setLiveStatus("Menunggu respawn...")
+                end
+            else
+                setLiveStatus("BahanCraft tdk ada")
             end
         end
 
