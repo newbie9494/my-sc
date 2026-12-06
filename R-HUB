@@ -88,28 +88,6 @@ for _, r in ipairs(AUTO_CRAFT_RECIPES) do
     CraftBatches[r.id] = r.defaultBatch
 end
 
--- Sinkronkan data resep jika TempaConfig bisa di-require di client
-pcall(function()
-    local tcMod = ReplicatedStorage:FindFirstChild("TempaConfig")
-    if tcMod and tcMod:IsA("ModuleScript") then
-        local tc = require(tcMod)
-        if type(tc) == "table" and type(tc.Resep) == "table" then
-            for _, r in ipairs(AUTO_CRAFT_RECIPES) do
-                local srv = tc.Resep[r.id]
-                if type(srv) == "table" then
-                    r.stasiun = srv.stasiun or r.stasiun
-                    r.jenis = srv.jenis or r.jenis
-                    r.bahan = srv.bahan or r.bahan
-                    r.serpihan = srv.serpihan or r.serpihan
-                    r.pusaka = srv.pusaka or r.pusaka
-                    r.maksBatch = tonumber(srv.maksBatch) or r.maksBatch
-                    CraftBatches[r.id] = math.clamp(CraftBatches[r.id], 1, r.maksBatch)
-                end
-            end
-        end
-    end
-end)
-
 local SelectedTargets, SelectedCraft, SelectedAutoCraft, SelectedRestock, SelectedFeed = {}, {}, {}, {}, {}
 local TELEPORT_DELAY = 0.2
 local MASA_TUNGGU = 2.5
@@ -150,18 +128,26 @@ local function hookTempaState(remote)
     end)
 end
 
-local function findGameRemotes()
-    if not (TambangFxRemote and TambangFxRemote.Parent) then TambangFxRemote = nil end
-    if not (TempaAksiRemote and TempaAksiRemote.Parent) then TempaAksiRemote = nil end
-    if not (TempaStateRemote and TempaStateRemote.Parent) then TempaStateRemote = nil end
-    if TambangFxRemote and TempaAksiRemote and TempaStateRemote then
-        return
+local function findTambangFx()
+    if TambangFxRemote and TambangFxRemote.Parent then
+        return TambangFxRemote
     end
     for _, desc in ipairs(ReplicatedStorage:GetDescendants()) do
-        local lid = desc:GetAttribute("LID")
-        if lid == "TambangFx" and desc:IsA("RemoteEvent") then
+        if desc:IsA("RemoteEvent") and desc:GetAttribute("LID") == "TambangFx" then
             hookTambangFx(desc)
-        elseif lid == "TempaAksi" and desc:IsA("RemoteFunction") then
+            return desc
+        end
+    end
+    return nil
+end
+
+local function findTempaRemotes()
+    if not (TempaAksiRemote and TempaAksiRemote.Parent) then TempaAksiRemote = nil end
+    if not (TempaStateRemote and TempaStateRemote.Parent) then TempaStateRemote = nil end
+    if TempaAksiRemote and TempaStateRemote then return end
+    for _, desc in ipairs(ReplicatedStorage:GetDescendants()) do
+        local lid = desc:GetAttribute("LID")
+        if lid == "TempaAksi" and desc:IsA("RemoteFunction") then
             TempaAksiRemote = desc
         elseif lid == "TempaState" and desc:IsA("RemoteEvent") then
             hookTempaState(desc)
@@ -169,20 +155,13 @@ local function findGameRemotes()
     end
 end
 
-local function findTambangFx()
-    findGameRemotes()
-    return TambangFxRemote
-end
-
-findGameRemotes()
+findTambangFx()
 ReplicatedStorage.DescendantAdded:Connect(function(desc)
     if _G.RHubSessionToken ~= sessionToken then return end
     local lid = desc:GetAttribute("LID")
     if lid == "TambangFx" and desc:IsA("RemoteEvent") then
         hookTambangFx(desc)
-    elseif lid == "TempaAksi" and desc:IsA("RemoteFunction") then
-        TempaAksiRemote = desc
-    elseif lid == "TempaState" and desc:IsA("RemoteEvent") then
+    elseif lid == "TempaState" and desc:IsA("RemoteEvent") and (_G.AlitHubAutoRepair or _G.AlitHubAutoCraftActive) then
         hookTempaState(desc)
     end
 end)
@@ -1423,7 +1402,7 @@ end
 
 -- [[ SISTEM AUTO REPAIR ALAT (PRIORITAS NORMAL + BAHAN -> FALLBACK DARURAT KOIN SAJA) ]]
 local function refreshTempaSnapshot(forceRefresh)
-    findGameRemotes()
+    findTempaRemotes()
     if not TempaAksiRemote then return tempaSnapshot end
     local now = os.clock()
     if not forceRefresh and tempaSnapshot and (now - lastSnapFetch) < 3 then
@@ -1629,7 +1608,25 @@ local function checkAndAutoRepair(onlyJenis, forceRefresh)
     local koin = tonumber(snap.koin) or 0
     local isPandai = (snap.pandai == true)
 
-    -- Kumpulkan dulu alat yang benar-benar butuh & mampu di-repair
+    -- Cari tier tertinggi yang dimiliki per jenis (agar alat Kayu 0/250 tidak di-repair jika punya Besi/Arwah)
+    local function getToolTierNum(toolName)
+        local ln = string.lower(tostring(toolName or ""))
+        if string.find(ln, "arwah", 1, true) then return 3 end
+        if string.find(ln, "besi", 1, true) then return 2 end
+        return 1
+    end
+    local bestTierByType = { Batu = 0, Pohon = 0 }
+    for _, entry in ipairs(snap.alat) do
+        local ln = string.lower(tostring(entry.toolName or ""))
+        local tier = getToolTierNum(entry.toolName)
+        if string.find(ln, "beliung", 1, true) and tier > bestTierByType.Batu then
+            bestTierByType.Batu = tier
+        elseif string.find(ln, "kapak", 1, true) and tier > bestTierByType.Pohon then
+            bestTierByType.Pohon = tier
+        end
+    end
+
+    -- Kumpulkan dulu alat terbaik yang benar-benar butuh & mampu di-repair
     local queue = {}
     for _, entry in ipairs(snap.alat) do
         local kunci = entry.kunci
@@ -1640,8 +1637,10 @@ local function checkAndAutoRepair(onlyJenis, forceRefresh)
         local jenisMatch = (onlyJenis == nil)
             or (onlyJenis == "Batu" and isPick)
             or (onlyJenis == "Pohon" and isAxe)
+        local jenisKey = isPick and "Batu" or "Pohon"
+        local isBestTier = getToolTierNum(toolName) >= (bestTierByType[jenisKey] or 1)
 
-        if kunci and (isPick or isAxe) and jenisMatch and (repairCooldown[kunci] or 0) <= now then
+        if kunci and (isPick or isAxe) and jenisMatch and isBestTier and (repairCooldown[kunci] or 0) <= now then
             local dur = tonumber(entry.dur) or 0
             local durMaks = tonumber(entry.durMaks) or 0
             local pct = (durMaks > 0) and (dur / durMaks * 100) or 100
@@ -2122,6 +2121,16 @@ LocalPlayer.Idled:Connect(function()
     end
 end)
 
+local function runSafeSection(label, root, fn)
+    local ok, err = xpcall(fn, debug.traceback)
+    if not ok then
+        warn("[R-HUB] " .. label .. " error:", err)
+        if root and root.Parent then
+            pcall(function() root.Anchored = false end)
+        end
+    end
+end
+
 task.spawn(function()
     while _G.RHubSessionToken == sessionToken do
         task.wait(0.1)
@@ -2129,297 +2138,306 @@ task.spawn(function()
         local root = char and char:FindFirstChild("HumanoidRootPart")
         local hum = char and char:FindFirstChildOfClass("Humanoid")
 
-        -- 0. AUTO REPAIR & AUTO CRAFT CHECK (JIKA AKTIF)
-        if _G.AlitHubAutoRepair and root and hum and hum.Health > 0 then
-            checkAndAutoRepair(nil, false)
-        end
-        if _G.AlitHubAutoCraftActive and root and hum and hum.Health > 0 then
-            checkAndAutoCraft(false)
-        end
-
         -- 1. AUTO FARM SPAWNBAHAN (Target terdekat lebih dulu)
         if _G.AlitHubFarmActive and root and hum and hum.Health > 0 then
-            if #SelectedTargets == 0 then
-                setLiveStatus("Pilih target SpawnBahan!")
-            else
-                local folder = workspace:FindFirstChild("SpawnBahan")
-                if folder then
-                    local stats = { scanned = 0 }
-                    local matches = collectMatching(folder, SelectedTargets, {}, stats)
-                    local bestObj, bestPrompt, bestPos, bestScore = nil, nil, nil, math.huge
+            runSafeSection("AutoFarm", root, function()
+                if #SelectedTargets == 0 then
+                    setLiveStatus("Pilih target SpawnBahan!")
+                else
+                    local folder = workspace:FindFirstChild("SpawnBahan")
+                    if folder then
+                        local stats = { scanned = 0 }
+                        local matches = collectMatching(folder, SelectedTargets, {}, stats)
+                        local bestObj, bestPrompt, bestPos, bestScore = nil, nil, nil, math.huge
 
-                    for _, obj in ipairs(matches) do
-                        local prompt = findBestPrompt(obj, "AmbilPrompt")
-                        local pos = getPromptWorldPos(obj, prompt)
-                        if pos then
-                            local dist = (pos - root.Position).Magnitude
-                            -- Prioritaskan yang promptnya sudah Enabled, namun tetap pilih yang terdekat jika belum ter-stream
-                            local score = dist + ((prompt and prompt.Enabled) and 0 or 50000)
-                            if score < bestScore then
-                                bestScore = score
-                                bestObj = obj
-                                bestPrompt = prompt
-                                bestPos = pos
+                        for _, obj in ipairs(matches) do
+                            local prompt = findBestPrompt(obj, "AmbilPrompt")
+                            local pos = getPromptWorldPos(obj, prompt)
+                            if pos then
+                                local dist = (pos - root.Position).Magnitude
+                                -- Prioritaskan yang promptnya sudah Enabled, namun tetap pilih yang terdekat jika belum ter-stream
+                                local score = dist + ((prompt and prompt.Enabled) and 0 or 50000)
+                                if score < bestScore then
+                                    bestScore = score
+                                    bestObj = obj
+                                    bestPrompt = prompt
+                                    bestPos = pos
+                                end
                             end
                         end
-                    end
 
-                    if bestObj and bestPos and _G.AlitHubFarmActive then
-                        setLiveStatus("Farming " .. bestObj.Name)
-                        local standPos = bestPos + Vector3.new(0, 2, 0)
-                        local standCF = CFrame.lookAt(standPos, bestPos + Vector3.new(0, 1, 0))
-                        root.Anchored = true
-                        instantTeleportTo(root, standCF)
-                        bestPrompt = waitForPromptReady(bestObj, "AmbilPrompt", bestPos, 0.9)
-                        if bestPrompt and bestPrompt.Enabled then
-                            local lookPos = getPromptWorldPos(bestObj, bestPrompt) or bestPos
-                            aimTeleportAndTrigger(root, standCF, bestPrompt, lookPos, false)
-                            task.wait(MASA_TUNGGU)
-                        else
-                            if root and root.Parent then root.Anchored = false end
-                            setLiveStatus("Farm: prompt nonaktif")
+                        if bestObj and bestPos and _G.AlitHubFarmActive then
+                            setLiveStatus("Farming " .. bestObj.Name)
+                            local standPos = bestPos + Vector3.new(0, 2, 0)
+                            local standCF = CFrame.lookAt(standPos, bestPos + Vector3.new(0, 1, 0))
+                            root.Anchored = true
+                            instantTeleportTo(root, standCF)
+                            bestPrompt = waitForPromptReady(bestObj, "AmbilPrompt", bestPos, 0.9)
+                            if bestPrompt and bestPrompt.Enabled then
+                                local lookPos = getPromptWorldPos(bestObj, bestPrompt) or bestPos
+                                aimTeleportAndTrigger(root, standCF, bestPrompt, lookPos, false)
+                                task.wait(MASA_TUNGGU)
+                            else
+                                if root and root.Parent then root.Anchored = false end
+                                setLiveStatus("Farm: prompt nonaktif")
+                            end
+                        elseif #matches == 0 and _G.AlitHubFarmActive then
+                            setLiveStatus(string.format("Farm: 0 cocok (isi: %d)", stats.scanned))
+                        elseif _G.AlitHubFarmActive then
+                            setLiveStatus("Menunggu SpawnBahan...")
                         end
-                    elseif #matches == 0 and _G.AlitHubFarmActive then
-                        setLiveStatus(string.format("Farm: 0 cocok (isi: %d)", stats.scanned))
-                    elseif _G.AlitHubFarmActive then
-                        setLiveStatus("Menunggu SpawnBahan...")
+                    else
+                        setLiveStatus("SpawnBahan tdk ada")
                     end
-                else
-                    setLiveStatus("SpawnBahan tdk ada")
                 end
-            end
+            end)
         end
 
         -- 2. AUTO CRAFT FARM (BATU & POHON DI workspace.BahanCraft)
         if _G.AlitHubCraftActive and root and hum and hum.Health > 0 then
-            if #SelectedCraft == 0 then
-                setLiveStatus("Pilih batu/pohon!")
-            else
-                findTambangFx()
-                local craftFolder = workspace:FindFirstChild("BahanCraft")
-                if craftFolder then
-                    local stats = { scanned = 0 }
-                    local matches = collectMatching(craftFolder, SelectedCraft, {}, stats)
-                    local bestNode, bestPrompt, bestPos, bestJenis, bestOrder, bestTool = nil, nil, nil, nil, nil, nil
-                    local bestScore = math.huge
-                    local missingJenis = nil
-                    local tumbangCount = 0
-
-                    for _, obj in ipairs(matches) do
-                        if obj:GetAttribute("Tumbang") == true then
-                            tumbangCount += 1
-                        else
-                            local prompt = findBestPrompt(obj, "TebangPrompt")
-                            local nodePos = getPromptWorldPos(obj, prompt)
-                            if nodePos then
-                                local jenis = obj:GetAttribute("Jenis") or (string.find(string.lower(obj.Name), "batu", 1, true) and "Batu" or "Pohon")
-                                local toolOrder = (jenis == "Batu") and PICKAXE_ORDER or AXE_ORDER
-                                local tool = findBestTool(toolOrder, jenis)
-                                if tool then
-                                    local dist = (nodePos - root.Position).Magnitude
-                                    -- Utamakan yang promptnya sudah aktif, namun tetap bisa datangi yang belum ter-stream
-                                    local score = dist + ((prompt and prompt.Enabled) and 0 or 50000)
-                                    if score < bestScore then
-                                        bestScore = score
-                                        bestNode = obj
-                                        bestPrompt = prompt
-                                        bestPos = nodePos
-                                        bestJenis = jenis
-                                        bestOrder = toolOrder
-                                        bestTool = tool
-                                    end
-                                else
-                                    missingJenis = jenis
-                                end
-                            end
-                        end
-                    end
-
-                    if bestNode and bestPos and bestTool and _G.AlitHubCraftActive then
-                        if _G.AlitHubAutoRepair then
-                            checkAndAutoRepair(bestJenis, true)
-                            bestTool = findBestTool(bestOrder, bestJenis) or bestTool
-                        end
-                        setLiveStatus("Mining " .. bestNode.Name)
-                        equipBestTool(bestOrder, bestJenis)
-
-                        -- Nonaktifkan CanCollide lokal sementara agar karakter tidak terpental box besar
-                        local savedCollide = {}
-                        for _, bp in ipairs(bestNode:GetDescendants()) do
-                            if bp:IsA("BasePart") and bp.CanCollide then
-                                savedCollide[bp] = true
-                                bp.CanCollide = false
-                            end
-                        end
-
-                        local standPos = bestPos + Vector3.new(0, 2.5, 2.5)
-                        local standCF = CFrame.lookAt(standPos, Vector3.new(bestPos.X, standPos.Y, bestPos.Z))
-
-                        root.Anchored = true
-                        instantTeleportTo(root, standCF)
-                        bestPrompt = waitForPromptReady(bestNode, "TebangPrompt", bestPos, 1.0)
-
-                        -- Pastikan part yang baru ter-stream juga tidak menendang karakter keluar
-                        for _, bp in ipairs(bestNode:GetDescendants()) do
-                            if bp:IsA("BasePart") and bp.CanCollide then
-                                savedCollide[bp] = true
-                                bp.CanCollide = false
-                            end
-                        end
-
-                        if bestPrompt and bestPrompt.Enabled and _G.AlitHubCraftActive then
-                            bestPos = getPromptWorldPos(bestNode, bestPrompt) or bestPos
-                            standPos = bestPos + Vector3.new(0, 2.5, 2.5)
-                            standCF = CFrame.lookAt(standPos, Vector3.new(bestPos.X, standPos.Y, bestPos.Z))
-
-                            serverAutoSwinging = false
-                            lastTumbangNodeId = nil
-                            local nodeId = bestNode:GetAttribute("NodeId")
-
-                            aimTeleportAndTrigger(root, standCF, bestPrompt, bestPos, false)
-
-                            local ticks = 0
-                            while _G.AlitHubCraftActive
-                                and _G.RHubSessionToken == sessionToken
-                                and bestNode.Parent
-                                and bestNode:GetAttribute("Tumbang") ~= true
-                                and ticks < 450 do
-
-                                if not root or not root.Parent or not hum or hum.Health <= 0 then break end
-                                if nodeId ~= nil and lastTumbangNodeId == nodeId then break end
-                                if not bestPrompt.Enabled and not serverAutoSwinging and ticks > 5 then break end
-                                if (ticks == 15 or ticks == 25) and not serverAutoSwinging and bestPrompt.Enabled then
-                                    equipBestTool(bestOrder, bestJenis)
-                                    aimTeleportAndTrigger(root, standCF, bestPrompt, bestPos, false)
-                                elseif ticks >= 30 and not serverAutoSwinging then
-                                    break
-                                end
-
-                                equipBestTool(bestOrder, bestJenis)
-
-                                if (root.Position - bestPos).Magnitude > 6 then
-                                    instantTeleportTo(root, standCF)
-                                end
-
-                                ticks = ticks + 1
-                                task.wait(0.1)
-                            end
-
-                            if _G.AlitHubAutoRepair then
-                                checkAndAutoRepair(bestJenis, true)
-                            end
-                            if _G.AlitHubAutoCraftActive then
-                                checkAndAutoCraft(true)
-                            end
-
-                            setLiveStatus("Craft Running")
-                            task.wait(MASA_TUNGGU)
-                        else
-                            if root and root.Parent then root.Anchored = false end
-                            setLiveStatus("Craft: prompt blm aktif")
-                            task.wait(0.5)
-                        end
-
-                        for bp in pairs(savedCollide) do
-                            if bp and bp.Parent then
-                                bp.CanCollide = true
-                            end
-                        end
-                    elseif missingJenis and _G.AlitHubCraftActive then
-                        setLiveStatus("Butuh " .. (missingJenis == "Batu" and "Beliung!" or "Kapak!"))
-                    elseif #matches == 0 and _G.AlitHubCraftActive then
-                        setLiveStatus(string.format("Craft: 0 cocok (isi: %d)", stats.scanned))
-                    elseif tumbangCount > 0 and _G.AlitHubCraftActive then
-                        setLiveStatus(string.format("Respawn (%d tumbang)", tumbangCount))
-                    elseif _G.AlitHubCraftActive then
-                        setLiveStatus("Target tdk ada di map")
-                    end
+            runSafeSection("CraftFarm", root, function()
+                if #SelectedCraft == 0 then
+                    setLiveStatus("Pilih batu/pohon!")
                 else
-                    setLiveStatus("BahanCraft tdk ada")
+                    findTambangFx()
+                    local craftFolder = workspace:FindFirstChild("BahanCraft")
+                    if craftFolder then
+                        local stats = { scanned = 0 }
+                        local matches = collectMatching(craftFolder, SelectedCraft, {}, stats)
+                        local bestNode, bestPrompt, bestPos, bestJenis, bestOrder, bestTool = nil, nil, nil, nil, nil, nil
+                        local bestScore = math.huge
+                        local missingJenis = nil
+                        local tumbangCount = 0
+
+                        for _, obj in ipairs(matches) do
+                            if obj:GetAttribute("Tumbang") == true then
+                                tumbangCount += 1
+                            else
+                                local prompt = findBestPrompt(obj, "TebangPrompt")
+                                local nodePos = getPromptWorldPos(obj, prompt)
+                                if nodePos then
+                                    local jenis = obj:GetAttribute("Jenis") or (string.find(string.lower(obj.Name), "batu", 1, true) and "Batu" or "Pohon")
+                                    local toolOrder = (jenis == "Batu") and PICKAXE_ORDER or AXE_ORDER
+                                    local tool = findBestTool(toolOrder, jenis)
+                                    if tool then
+                                        local dist = (nodePos - root.Position).Magnitude
+                                        local score = dist + ((prompt and prompt.Enabled) and 0 or 50000)
+                                        if score < bestScore then
+                                            bestScore = score
+                                            bestNode = obj
+                                            bestPrompt = prompt
+                                            bestPos = nodePos
+                                            bestJenis = jenis
+                                            bestOrder = toolOrder
+                                            bestTool = tool
+                                        end
+                                    else
+                                        missingJenis = jenis
+                                    end
+                                end
+                            end
+                        end
+
+                        if bestNode and bestPos and bestTool and _G.AlitHubCraftActive then
+                            if _G.AlitHubAutoRepair then
+                                pcall(checkAndAutoRepair, bestJenis, true)
+                                bestTool = findBestTool(bestOrder, bestJenis) or bestTool
+                            end
+                            setLiveStatus("Mining " .. bestNode.Name)
+                            equipBestTool(bestOrder, bestJenis)
+
+                            local savedCollide = {}
+                            for _, bp in ipairs(bestNode:GetDescendants()) do
+                                if bp:IsA("BasePart") and bp.CanCollide then
+                                    savedCollide[bp] = true
+                                    bp.CanCollide = false
+                                end
+                            end
+
+                            local standPos = bestPos + Vector3.new(0, 2.5, 2.5)
+                            local standCF = CFrame.lookAt(standPos, Vector3.new(bestPos.X, standPos.Y, bestPos.Z))
+
+                            root.Anchored = true
+                            instantTeleportTo(root, standCF)
+                            bestPrompt = waitForPromptReady(bestNode, "TebangPrompt", bestPos, 1.0)
+
+                            for _, bp in ipairs(bestNode:GetDescendants()) do
+                                if bp:IsA("BasePart") and bp.CanCollide then
+                                    savedCollide[bp] = true
+                                    bp.CanCollide = false
+                                end
+                            end
+
+                            if bestPrompt and bestPrompt.Enabled and _G.AlitHubCraftActive then
+                                bestPos = getPromptWorldPos(bestNode, bestPrompt) or bestPos
+                                standPos = bestPos + Vector3.new(0, 2.5, 2.5)
+                                standCF = CFrame.lookAt(standPos, Vector3.new(bestPos.X, standPos.Y, bestPos.Z))
+
+                                serverAutoSwinging = false
+                                lastTumbangNodeId = nil
+                                local nodeId = bestNode:GetAttribute("NodeId")
+
+                                aimTeleportAndTrigger(root, standCF, bestPrompt, bestPos, false)
+
+                                local ticks = 0
+                                while _G.AlitHubCraftActive
+                                    and _G.RHubSessionToken == sessionToken
+                                    and bestNode.Parent
+                                    and bestNode:GetAttribute("Tumbang") ~= true
+                                    and ticks < 450 do
+
+                                    if not root or not root.Parent or not hum or hum.Health <= 0 then break end
+                                    if nodeId ~= nil and lastTumbangNodeId == nodeId then break end
+                                    if not bestPrompt.Enabled and not serverAutoSwinging and ticks > 5 then break end
+                                    if (ticks == 15 or ticks == 25) and not serverAutoSwinging and bestPrompt.Enabled then
+                                        equipBestTool(bestOrder, bestJenis)
+                                        aimTeleportAndTrigger(root, standCF, bestPrompt, bestPos, false)
+                                    elseif ticks >= 30 and not serverAutoSwinging then
+                                        break
+                                    end
+
+                                    equipBestTool(bestOrder, bestJenis)
+
+                                    if (root.Position - bestPos).Magnitude > 6 then
+                                        instantTeleportTo(root, standCF)
+                                    end
+
+                                    ticks = ticks + 1
+                                    task.wait(0.1)
+                                end
+
+                                if _G.AlitHubAutoRepair then
+                                    pcall(checkAndAutoRepair, bestJenis, true)
+                                end
+                                if _G.AlitHubAutoCraftActive then
+                                    pcall(checkAndAutoCraft, true)
+                                end
+
+                                setLiveStatus("Craft Running")
+                                task.wait(MASA_TUNGGU)
+                            else
+                                if root and root.Parent then root.Anchored = false end
+                                setLiveStatus("Craft: prompt blm aktif")
+                                task.wait(0.5)
+                            end
+
+                            for bp in pairs(savedCollide) do
+                                if bp and bp.Parent then
+                                    bp.CanCollide = true
+                                end
+                            end
+                        elseif missingJenis and _G.AlitHubCraftActive then
+                            setLiveStatus("Butuh " .. (missingJenis == "Batu" and "Beliung!" or "Kapak!"))
+                        elseif #matches == 0 and _G.AlitHubCraftActive then
+                            setLiveStatus(string.format("Craft: 0 cocok (isi: %d)", stats.scanned))
+                        elseif tumbangCount > 0 and _G.AlitHubCraftActive then
+                            setLiveStatus(string.format("Respawn (%d tumbang)", tumbangCount))
+                        elseif _G.AlitHubCraftActive then
+                            setLiveStatus("Target tdk ada di map")
+                        end
+                    else
+                        setLiveStatus("BahanCraft tdk ada")
+                    end
                 end
-            end
+            end)
         end
 
         -- 3. AUTO RESTOCK
         if _G.AlitHubRestockActive and #SelectedRestock > 0 and root and hum and hum.Health > 0 then
-            local kios = workspace:FindFirstChild("Kios_" .. LocalPlayer.Name)
-            if kios then
-                for i = 1, 12 do
-                    local slot = kios:FindFirstChild("slot" .. i) or kios:FindFirstChild("slot " .. i)
-                    if slot then
-                        local prompt = slot:FindFirstChildWhichIsA("ProximityPrompt", true)
-                        if prompt and prompt.Enabled then
-                            local breakLoop = false
-                            for _, toolName in ipairs(SelectedRestock) do
-                                if equipItem(toolName) then
-                                    local targetPart = slot:IsA("BasePart") and slot or slot:FindFirstChildWhichIsA("BasePart", true)
-                                    if targetPart and _G.AlitHubRestockActive then
-                                        local standCF = targetPart.CFrame + Vector3.new(0, 2, 0)
-                                        aimTeleportAndTrigger(root, standCF, prompt, targetPart.Position, false)
-                                        task.wait(MASA_TUNGGU)
-                                        breakLoop = true
-                                        break
+            runSafeSection("Restock", root, function()
+                local kios = workspace:FindFirstChild("Kios_" .. LocalPlayer.Name)
+                if kios then
+                    for i = 1, 12 do
+                        local slot = kios:FindFirstChild("slot" .. i) or kios:FindFirstChild("slot " .. i)
+                        if slot then
+                            local prompt = slot:FindFirstChildWhichIsA("ProximityPrompt", true)
+                            if prompt and prompt.Enabled then
+                                local breakLoop = false
+                                for _, toolName in ipairs(SelectedRestock) do
+                                    if equipItem(toolName) then
+                                        local targetPart = slot:IsA("BasePart") and slot or slot:FindFirstChildWhichIsA("BasePart", true)
+                                        if targetPart and _G.AlitHubRestockActive then
+                                            local standCF = targetPart.CFrame + Vector3.new(0, 2, 0)
+                                            aimTeleportAndTrigger(root, standCF, prompt, targetPart.Position, false)
+                                            task.wait(MASA_TUNGGU)
+                                            breakLoop = true
+                                            break
+                                        end
                                     end
                                 end
+                                if breakLoop then break end
                             end
-                            if breakLoop then break end
                         end
                     end
                 end
-            end
+            end)
         end
 
         -- 4. AUTO PIG FARM
         if _G.AlitHubPigActive and root and hum and hum.Health > 0 then
-            local kandang = workspace:FindFirstChild("KandangBabi_" .. LocalPlayer.UserId) or workspace:FindFirstChild("KandangBabi_" .. LocalPlayer.Name)
-            if kandang then
-                local tempatMakan = kandang:FindFirstChild("TempatMakan") or kandang:FindFirstChild("Tempat Makan")
-                if tempatMakan and #SelectedFeed > 0 then
-                    local pakanPrompt = tempatMakan:FindFirstChildWhichIsA("ProximityPrompt", true)
-                    if pakanPrompt then
-                        local textStatus = pakanPrompt.ObjectText or ""
-                        if string.find(textStatus, "0/10") or textStatus == "" then
-                            local breakFeed = false
-                            for _, foodName in ipairs(SelectedFeed) do
-                                if equipItem(foodName) then
-                                    local pmPart = tempatMakan:IsA("BasePart") and tempatMakan or tempatMakan:FindFirstChildWhichIsA("BasePart", true)
-                                    if pmPart and _G.AlitHubPigActive then
-                                        local standCF = pmPart.CFrame + Vector3.new(0, 2, 0)
-                                        while pakanPrompt.Enabled and _G.AlitHubPigActive and not string.find(pakanPrompt.ObjectText, "10/10") do
-                                            aimTeleportAndTrigger(root, standCF, pakanPrompt, pmPart.Position, false)
-                                            task.wait(MASA_TUNGGU)
-                                            if not equipItem(foodName) then break end
+            runSafeSection("PigFarm", root, function()
+                local kandang = workspace:FindFirstChild("KandangBabi_" .. LocalPlayer.UserId) or workspace:FindFirstChild("KandangBabi_" .. LocalPlayer.Name)
+                if kandang then
+                    local tempatMakan = kandang:FindFirstChild("TempatMakan") or kandang:FindFirstChild("Tempat Makan")
+                    if tempatMakan and #SelectedFeed > 0 then
+                        local pakanPrompt = tempatMakan:FindFirstChildWhichIsA("ProximityPrompt", true)
+                        if pakanPrompt then
+                            local textStatus = pakanPrompt.ObjectText or ""
+                            if string.find(textStatus, "0/10") or textStatus == "" then
+                                local breakFeed = false
+                                for _, foodName in ipairs(SelectedFeed) do
+                                    if equipItem(foodName) then
+                                        local pmPart = tempatMakan:IsA("BasePart") and tempatMakan or tempatMakan:FindFirstChildWhichIsA("BasePart", true)
+                                        if pmPart and _G.AlitHubPigActive then
+                                            local standCF = pmPart.CFrame + Vector3.new(0, 2, 0)
+                                            while pakanPrompt.Enabled and _G.AlitHubPigActive and not string.find(pakanPrompt.ObjectText, "10/10") do
+                                                aimTeleportAndTrigger(root, standCF, pakanPrompt, pmPart.Position, false)
+                                                task.wait(MASA_TUNGGU)
+                                                if not equipItem(foodName) then break end
+                                            end
+                                            breakFeed = true
                                         end
-                                        breakFeed = true
-                                    end
-                                    break
-                                end
-                            end
-                            if breakFeed then task.wait(0.1) end
-                        end
-                    end
-                end
-                for _, babi in pairs(kandang:GetChildren()) do
-                    if string.find(string.lower(babi.Name), "babi") or babi:FindFirstChild("Fase") then
-                        local statusFase = babi:FindFirstChild("Fase") or babi:FindFirstChild("Status")
-                        if statusFase then
-                            local faseValue = tostring(statusFase.Value)
-                            if string.find(string.lower(faseValue), "dewasa") or string.find(string.lower(babi.Name), "dewasa") then
-                                local panenPrompt = babi:FindFirstChildWhichIsA("ProximityPrompt", true)
-                                if panenPrompt and panenPrompt.Enabled then
-                                    local babiPart = babi:IsA("BasePart") and babi or babi:FindFirstChildWhichIsA("BasePart", true)
-                                    if babiPart and _G.AlitHubPigActive then
-                                        local standCF = babiPart.CFrame + Vector3.new(0, 2, 0)
-                                        aimTeleportAndTrigger(root, standCF, panenPrompt, babiPart.Position, false)
-                                        task.wait(MASA_TUNGGU)
                                         break
                                     end
                                 end
+                                if breakFeed then task.wait(0.1) end
+                            end
+                        end
+                    end
+                    for _, babi in pairs(kandang:GetChildren()) do
+                        if string.find(string.lower(babi.Name), "babi") or babi:FindFirstChild("Fase") then
+                            local statusFase = babi:FindFirstChild("Fase") or babi:FindFirstChild("Status")
+                            if statusFase then
+                                local faseValue = tostring(statusFase.Value)
+                                if string.find(string.lower(faseValue), "dewasa") or string.find(string.lower(babi.Name), "dewasa") then
+                                    local panenPrompt = babi:FindFirstChildWhichIsA("ProximityPrompt", true)
+                                    if panenPrompt and panenPrompt.Enabled then
+                                        local babiPart = babi:IsA("BasePart") and babi or babi:FindFirstChildWhichIsA("BasePart", true)
+                                        if babiPart and _G.AlitHubPigActive then
+                                            local standCF = babiPart.CFrame + Vector3.new(0, 2, 0)
+                                            aimTeleportAndTrigger(root, standCF, panenPrompt, babiPart.Position, false)
+                                            task.wait(MASA_TUNGGU)
+                                            break
+                                        end
+                                    end
+                                end
                             end
                         end
                     end
                 end
-            end
+            end)
+        end
+
+        -- 5. AUTO REPAIR & AUTO CRAFT PASSIVE CHECK (AMAN, TERISOLASI)
+        if _G.AlitHubAutoRepair and (_G.AlitHubCraftActive or not _G.AlitHubFarmActive) and root and hum and hum.Health > 0 then
+            runSafeSection("AutoRepair", root, function()
+                checkAndAutoRepair(nil, false)
+            end)
+        end
+        if _G.AlitHubAutoCraftActive and root and hum and hum.Health > 0 then
+            runSafeSection("AutoCraft", root, function()
+                checkAndAutoCraft(false)
+            end)
         end
     end
 end)
