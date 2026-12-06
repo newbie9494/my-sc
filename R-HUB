@@ -1,4 +1,4 @@
--- [[ R-HUB - TELEPORT INSTAN + CRAFT FARM (BahanCraft) + AUTO REPAIR + RESTOCK & PIG FARM + REJOIN ]]
+-- [[ R-HUB - TELEPORT INSTAN + CRAFT FARM (BahanCraft) + RESTOCK & PIG FARM + REJOIN ]]
 if not game:IsLoaded() then game.Loaded:Wait() end
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -415,6 +415,7 @@ RightArea.Position = UDim2.new(0, SIDEBAR_W + 1, 0, 0)
 RightArea.Size = UDim2.new(1, -(SIDEBAR_W + 1), 1, 0)
 RightArea.ClipsDescendants = true
 
+-- Top Pill Bar
 local PillBar = Instance.new("Frame")
 PillBar.Name = "PillBar"
 PillBar.Parent = RightArea
@@ -428,6 +429,7 @@ PillLayout.VerticalAlignment = Enum.VerticalAlignment.Center
 PillLayout.SortOrder = Enum.SortOrder.LayoutOrder
 PillLayout.Padding = UDim.new(0, 5)
 
+-- Content Inner
 local ContentInner = Instance.new("Frame")
 ContentInner.Name = "ContentInner"
 ContentInner.Parent = RightArea
@@ -966,7 +968,7 @@ GearPill.Activated:Connect(function()
     refreshDelayLayout()
 end)
 
--- [[ MISC TAB ITEMS (TERMASUK FITUR REJOIN AVATAR & AUTO REPAIR) ]]
+-- [[ MISC TAB ITEMS (TERMASUK FITUR REJOIN AVATAR) ]]
 createMiscRow("Rejoin Server (Rejoin Avatar)", "REJOIN", function(btn)
     btn.Text = "REJOINING..."
     setLiveStatus("Rejoining server...")
@@ -1346,66 +1348,93 @@ local function findMyCraftStation()
     if not myKios then
         myKios = workspace:FindFirstChild("Kios_" .. LocalPlayer.Name)
     end
-    if not myKios then return nil end
+    if not myKios then return nil, nil end
     local modelFolder = myKios:FindFirstChild("Model")
     local craftModel = (modelFolder and modelFolder:FindFirstChild("Craft")) or myKios:FindFirstChild("Craft", true)
-    return craftModel
+    return craftModel, myKios
 end
 
-local function isDistanceBlockedReason(reasonText)
-    local r = string.lower(tostring(reasonText or ""))
-    return string.find(r, "jarak", 1, true) ~= nil
-        or string.find(r, "dekat", 1, true) ~= nil
-        or string.find(r, "jauh", 1, true) ~= nil
-        or string.find(r, "meja", 1, true) ~= nil
-        or string.find(r, "stasiun", 1, true) ~= nil
-        or string.find(r, "buka", 1, true) ~= nil
-end
-
-local function invokeRepairWithFallback(kunci, useDarurat)
-    if not TempaAksiRemote then return false, "no_remote" end
-    local payload = { aksi = "perbaiki", kunci = kunci, darurat = (useDarurat == true) }
-
-    -- 1. Coba repair langsung dari jauh tanpa pindah posisi
-    local ok, res = pcall(function()
-        return TempaAksiRemote:InvokeServer(payload)
-    end)
-    if ok and type(res) == "table" and res.ok then
-        return true, res
+local function isToolEntryRepaired(snap, kunci, prevDur)
+    if not snap or type(snap.alat) ~= "table" then return false end
+    for _, e in ipairs(snap.alat) do
+        if e.kunci == kunci then
+            local d = tonumber(e.dur) or 0
+            local dm = tonumber(e.durMaks) or 0
+            if dm > 0 and (d >= dm or d > (prevDur or 0)) then
+                return true
+            end
+        end
     end
+    return false
+end
 
-    local errMsg = (type(res) == "table" and (res.alasan or res.pesan or res.reason or res.err)) or tostring(res)
-
-    -- 2. Fallback: jika server mewajibkan dekat meja Craft, teleport sebentar ke Craft lalu balik
-    if not ok or isDistanceBlockedReason(errMsg) or errMsg == "" or errMsg == "nil" then
-        local craftModel = findMyCraftStation()
-        local char = LocalPlayer.Character
-        local root = char and char:FindFirstChild("HumanoidRootPart")
-        if craftModel and root and root.Parent then
-            local stationPos = getPromptWorldPos(craftModel, findBestPrompt(craftModel))
-            if stationPos then
-                local savedCF = root.CFrame
-                local wasAnchored = root.Anchored
-                root.Anchored = true
-                instantTeleportTo(root, CFrame.new(stationPos + Vector3.new(0, 2.5, 2.5), stationPos))
-                task.wait(math.max(TELEPORT_DELAY, 0.2))
-
-                local ok2, res2 = pcall(function()
-                    return TempaAksiRemote:InvokeServer(payload)
-                end)
-
-                instantTeleportTo(root, savedCF)
-                root.Anchored = wasAnchored
-
-                if ok2 and type(res2) == "table" and res2.ok then
-                    return true, res2
-                end
-                errMsg = (type(res2) == "table" and (res2.alasan or res2.pesan or res2.reason or res2.err)) or tostring(res2)
+-- Teleport ke meja Craft, tunggu chunk/posisi tersinkron ke server, dan STAY di meja Craft sampai selesai
+local function moveAndStayAtCraft(root)
+    if not root or not root.Parent then return nil end
+    local didTeleport = false
+    local craftModel, myKios = findMyCraftStation()
+    if not craftModel and myKios then
+        local okP, pivot = pcall(function() return myKios:GetPivot() end)
+        if okP and pivot then
+            didTeleport = true
+            root.Anchored = true
+            instantTeleportTo(root, CFrame.new(pivot.Position + Vector3.new(0, 3, 0)))
+            task.spawn(function()
+                pcall(function() LocalPlayer:RequestStreamAroundAsync(pivot.Position) end)
+            end)
+            local t0 = os.clock()
+            while not craftModel and os.clock() - t0 < 2.0 do
+                craftModel = findMyCraftStation()
+                if craftModel then break end
+                task.wait(0.1)
             end
         end
     end
 
-    return false, errMsg
+    local targetObj = craftModel or myKios
+    if not targetObj then
+        if root and root.Parent then root.Anchored = false end
+        return nil
+    end
+
+    local stationPos = getPromptWorldPos(targetObj, findBestPrompt(targetObj))
+    if not stationPos then
+        if root and root.Parent then root.Anchored = false end
+        return nil
+    end
+
+    local standPos = stationPos + Vector3.new(0, 2.5, 3)
+    local standCF = CFrame.lookAt(standPos, Vector3.new(stationPos.X, stationPos.Y + 1, stationPos.Z))
+
+    -- Jika jarak > 20 stud atau baru saja pre-teleport ke kios, sinkronkan posisi ke server (>= 1.2 detik)
+    if (root.Position - stationPos).Magnitude > 20 then
+        didTeleport = true
+        root.Anchored = true
+        instantTeleportTo(root, standCF)
+        task.spawn(function()
+            pcall(function() LocalPlayer:RequestStreamAroundAsync(stationPos) end)
+        end)
+        task.wait(0.35)
+    end
+    if root and root.Parent then
+        root.Anchored = false
+        if didTeleport then
+            instantTeleportTo(root, standCF)
+        end
+    end
+    if didTeleport or (root.Position - stationPos).Magnitude > 12 then
+        local settleSec = math.max(TELEPORT_DELAY + 1.0, 1.2)
+        local tSettle = os.clock()
+        while os.clock() - tSettle < settleSec do
+            if not _G.AlitHubAutoRepair or _G.RHubSessionToken ~= sessionToken then break end
+            if not root or not root.Parent then break end
+            if (root.Position - stationPos).Magnitude > 8 then
+                instantTeleportTo(root, standCF)
+            end
+            task.wait(0.1)
+        end
+    end
+    return standCF, stationPos, targetObj
 end
 
 local function checkAndAutoRepair(onlyJenis, forceRefresh)
@@ -1413,11 +1442,17 @@ local function checkAndAutoRepair(onlyJenis, forceRefresh)
     local snap = refreshTempaSnapshot(forceRefresh)
     if not snap or type(snap.alat) ~= "table" then return false end
 
+    local char = LocalPlayer.Character
+    local root = char and char:FindFirstChild("HumanoidRootPart")
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    if not root or not hum or hum.Health <= 0 then return false end
+
     local now = os.clock()
-    local repairedAny = false
     local koin = tonumber(snap.koin) or 0
     local isPandai = (snap.pandai == true)
 
+    -- Kumpulkan dulu alat yang benar-benar butuh & mampu di-repair
+    local queue = {}
     for _, entry in ipairs(snap.alat) do
         local kunci = entry.kunci
         local toolName = tostring(entry.toolName or "")
@@ -1432,58 +1467,134 @@ local function checkAndAutoRepair(onlyJenis, forceRefresh)
             local dur = tonumber(entry.dur) or 0
             local durMaks = tonumber(entry.durMaks) or 0
             local pct = (durMaks > 0) and (dur / durMaks * 100) or 100
-
             if durMaks > 0 and dur < durMaks and (dur <= 0 or pct <= REPAIR_THRESHOLD_PCT) then
                 local normKoin, normBahan = calcRepairCost(entry.repair, isPandai)
                 local darKoin = calcRepairCost(entry.darurat, isPandai)
                 local canNormal = (entry.repair ~= nil) and (koin >= normKoin) and hasRepairBahan(snap, normBahan)
                 local canDarurat = (entry.darurat ~= nil) and (koin >= darKoin)
-
-                local repaired = false
-                if canNormal then
-                    setLiveStatus("Repair Normal: " .. toolName)
-                    local okNorm, resNorm = invokeRepairWithFallback(kunci, false)
-                    if okNorm then
-                        repaired = true
-                        repairedAny = true
-                        if type(resNorm) == "table" and resNorm.state then
-                            tempaSnapshot = resNorm.state
-                        else
-                            lastSnapFetch = 0
-                        end
-                    end
-                end
-
-                -- Jika bahan kurang atau repair normal gagal -> fallback Repair Darurat (koin saja)
-                if not repaired and canDarurat then
-                    setLiveStatus("Repair Darurat: " .. toolName)
-                    local okDar, resDar = invokeRepairWithFallback(kunci, true)
-                    if okDar then
-                        repaired = true
-                        repairedAny = true
-                        if type(resDar) == "table" and resDar.state then
-                            tempaSnapshot = resDar.state
-                        else
-                            lastSnapFetch = 0
-                        end
-                    else
-                        repairCooldown[kunci] = now + 12
-                    end
-                elseif not repaired then
-                    repairCooldown[kunci] = now + 12
-                end
-
-                if repaired then
-                    snap = refreshTempaSnapshot(true) or snap
-                    koin = tonumber(snap.koin) or koin
-                    task.wait(0.15)
+                if canNormal or canDarurat then
+                    table.insert(queue, { entry = entry, dur = dur, toolName = toolName, kunci = kunci })
                 end
             end
         end
     end
 
+    if #queue == 0 then return false end
+
+    -- Pindah & STAY di meja Craft sebelum repair berjalan
+    setLiveStatus("Ke meja Craft...")
+    local standCF, stationPos, craftTargetObj = moveAndStayAtCraft(root)
+    if not TempaAksiRemote then return false end
+
+    local repairedAny = false
+    for _, job in ipairs(queue) do
+        if not _G.AlitHubAutoRepair or _G.RHubSessionToken ~= sessionToken then break end
+        if not root or not root.Parent or not hum or hum.Health <= 0 then break end
+
+        local repaired = false
+        local attempts = 0
+        while not repaired and attempts < 8 and _G.AlitHubAutoRepair and _G.RHubSessionToken == sessionToken do
+            attempts += 1
+            if not root or not root.Parent or not hum or hum.Health <= 0 then break end
+
+            -- Pastikan avatar tetap stay di meja Craft sebelum repair berhasil
+            if standCF and stationPos and (root.Position - stationPos).Magnitude > 8 then
+                instantTeleportTo(root, standCF)
+                task.wait(0.6)
+            end
+
+            -- Jika setelah beberapa percobaan server masih menolak, buka prompt meja Craft sebentar
+            if attempts == 3 and craftTargetObj then
+                local cp = findBestPrompt(craftTargetObj)
+                if cp and cp.Enabled then
+                    pcall(function()
+                        cp:InputHoldBegin()
+                        task.wait((tonumber(cp.HoldDuration) or 1) + 0.15)
+                        cp:InputHoldEnd()
+                        if fireproximityprompt then fireproximityprompt(cp) end
+                    end)
+                    task.wait(0.4)
+                    local tg = PlayerGui:FindFirstChild("TempaGui")
+                    if tg and tg:IsA("ScreenGui") then tg.Enabled = false end
+                end
+            end
+
+            snap = refreshTempaSnapshot(true) or snap
+            koin = tonumber(snap.koin) or koin
+            isPandai = (snap.pandai == true)
+
+            -- Cek apakah alat sudah pulih di snapshot terbaru
+            if isToolEntryRepaired(snap, job.kunci, job.dur) then
+                repaired = true
+                repairedAny = true
+                break
+            end
+
+            local normKoin, normBahan = calcRepairCost(job.entry.repair, isPandai)
+            local darKoin = calcRepairCost(job.entry.darurat, isPandai)
+            local canNormal = (job.entry.repair ~= nil) and (koin >= normKoin) and hasRepairBahan(snap, normBahan)
+            local canDarurat = (job.entry.darurat ~= nil) and (koin >= darKoin)
+
+            if not canNormal and not canDarurat then
+                setLiveStatus("Koin/Bahan repair kurang!")
+                repairCooldown[job.kunci] = os.clock() + 15
+                break
+            end
+
+            -- 1. Prioritaskan Repair Normal (koin + bahan)
+            if canNormal then
+                setLiveStatus(string.format("Repair Normal %s (%d)", job.toolName, attempts))
+                local okNorm, resNorm = pcall(function()
+                    return TempaAksiRemote:InvokeServer({ aksi = "perbaiki", kunci = job.kunci, darurat = false })
+                end)
+                if okNorm and type(resNorm) == "table" and resNorm.ok then
+                    repaired = true
+                    repairedAny = true
+                    if resNorm.state then tempaSnapshot = resNorm.state else lastSnapFetch = 0 end
+                    break
+                end
+            end
+
+            -- 2. Fallback Repair Darurat jika tidak punya bahan atau repair normal ditolak karena bahan
+            if not repaired and canDarurat then
+                -- Cek lagi ketersediaan bahan terbaru: hanya pakai Darurat jika memang tidak cukup bahan atau normal ditolak
+                local tryDarurat = (not canNormal)
+                if not tryDarurat then
+                    local freshSnap = refreshTempaSnapshot(true) or snap
+                    local _, fBahan = calcRepairCost(job.entry.repair, freshSnap.pandai == true)
+                    tryDarurat = not hasRepairBahan(freshSnap, fBahan)
+                end
+                if tryDarurat then
+                    setLiveStatus(string.format("Repair Darurat %s (%d)", job.toolName, attempts))
+                    local okDar, resDar = pcall(function()
+                        return TempaAksiRemote:InvokeServer({ aksi = "perbaiki", kunci = job.kunci, darurat = true })
+                    end)
+                    if okDar and type(resDar) == "table" and resDar.ok then
+                        repaired = true
+                        repairedAny = true
+                        if resDar.state then tempaSnapshot = resDar.state else lastSnapFetch = 0 end
+                        break
+                    end
+                end
+            end
+
+            -- Belum berhasil -> STAY di meja Craft, tunggu jeda lalu coba lagi
+            setLiveStatus(string.format("Stay di Craft (%d/8)...", attempts))
+            task.wait(0.85)
+        end
+
+        if repaired then
+            snap = refreshTempaSnapshot(true) or snap
+            setLiveStatus("Repair OK: " .. job.toolName)
+            task.wait(0.35)
+        else
+            repairCooldown[job.kunci] = os.clock() + 10
+        end
+    end
+
     if repairedAny then
-        setLiveStatus("Repair Selesai!")
+        setLiveStatus("Repair Selesai! Lanjut...")
+        task.wait(0.3)
     end
     return repairedAny
 end
@@ -1693,6 +1804,7 @@ task.spawn(function()
                         local pos = getPromptWorldPos(obj, prompt)
                         if pos then
                             local dist = (pos - root.Position).Magnitude
+                            -- Prioritaskan yang promptnya sudah Enabled, namun tetap pilih yang terdekat jika belum ter-stream
                             local score = dist + ((prompt and prompt.Enabled) and 0 or 50000)
                             if score < bestScore then
                                 bestScore = score
@@ -1756,6 +1868,7 @@ task.spawn(function()
                                 local tool = findBestTool(toolOrder, jenis)
                                 if tool then
                                     local dist = (nodePos - root.Position).Magnitude
+                                    -- Utamakan yang promptnya sudah aktif, namun tetap bisa datangi yang belum ter-stream
                                     local score = dist + ((prompt and prompt.Enabled) and 0 or 50000)
                                     if score < bestScore then
                                         bestScore = score
@@ -1781,6 +1894,7 @@ task.spawn(function()
                         setLiveStatus("Mining " .. bestNode.Name)
                         equipBestTool(bestOrder, bestJenis)
 
+                        -- Nonaktifkan CanCollide lokal sementara agar karakter tidak terpental box besar
                         local savedCollide = {}
                         for _, bp in ipairs(bestNode:GetDescendants()) do
                             if bp:IsA("BasePart") and bp.CanCollide then
@@ -1796,6 +1910,7 @@ task.spawn(function()
                         instantTeleportTo(root, standCF)
                         bestPrompt = waitForPromptReady(bestNode, "TebangPrompt", bestPos, 1.0)
 
+                        -- Pastikan part yang baru ter-stream juga tidak menendang karakter keluar
                         for _, bp in ipairs(bestNode:GetDescendants()) do
                             if bp:IsA("BasePart") and bp.CanCollide then
                                 savedCollide[bp] = true
