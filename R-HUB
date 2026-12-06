@@ -13,6 +13,7 @@ if PlayerGui:FindFirstChild("RHubUI") then PlayerGui.RHubUI:Destroy() end
 
 _G.AlitHubFarmActive = false
 _G.AlitHubCraftActive = false
+_G.AlitHubAutoCraftActive = false
 _G.AlitHubRestockActive = false
 _G.AlitHubPigActive = false
 _G.AlitHubAutoRepair = false
@@ -70,7 +71,46 @@ local FEED_MAPPING = {
     ["Pisang Raja Rebus"] = "PisangRajaRebus"
 }
 
-local SelectedTargets, SelectedCraft, SelectedRestock, SelectedFeed = {}, {}, {}, {}
+local AUTO_CRAFT_RECIPES = {
+    { id = "PapanKayu",  nama = "Papan Kayu",   stasiun = "Meja",   jenis = "olah",  bahan = { Kayu = 6 },               maksBatch = 100, defaultBatch = 10, desc = "6 Kayu" },
+    { id = "BatuAsah",   nama = "Batu Asah",    stasiun = "Meja",   jenis = "olah",  bahan = { Batu = 10 },              maksBatch = 100, defaultBatch = 10, desc = "10 Batu" },
+    { id = "BatangBesi", nama = "Batang Besi",  stasiun = "Tungku", jenis = "lebur", bahan = { BijiBesi = 5, Kayu = 4 }, maksBatch = 50,  defaultBatch = 10, desc = "5 BijiBesi + 4 Kayu" },
+    { id = "BatangArwah",nama = "Batang Arwah", stasiun = "Tungku", jenis = "lebur", bahan = { BatangBesi = 2 },         serpihan = 50,  maksBatch = 10, defaultBatch = 5,  desc = "2 B.Besi + 50 Serpihan" },
+    { id = "BatuTempaE", nama = "Batu Tempa E", stasiun = "Tungku", jenis = "lebur", bahan = {},                         serpihan = 20,  pusaka = "KerisBerkarat",    maksBatch = 5, defaultBatch = 1, desc = "20 Serpihan + Keris" },
+    { id = "BatuTempaC", nama = "Batu Tempa C", stasiun = "Tungku", jenis = "lebur", bahan = {},                         serpihan = 60,  pusaka = "BonekaJelangkung", maksBatch = 5, defaultBatch = 1, desc = "60 Serpihan + Boneka" },
+    { id = "BatuTempaB", nama = "Batu Tempa B", stasiun = "Tungku", jenis = "lebur", bahan = {},                         serpihan = 100, pusaka = "LenteraArwah",     maksBatch = 5, defaultBatch = 1, desc = "100 Serpihan + Lentera" },
+    { id = "BatuTempaA", nama = "Batu Tempa A", stasiun = "Tungku", jenis = "lebur", bahan = {},                         serpihan = 150, pusaka = "CincinKuntilanak", maksBatch = 5, defaultBatch = 1, desc = "150 Serpihan + Cincin" },
+}
+local AUTO_CRAFT_BY_ID = {}
+local CraftBatches = {}
+for _, r in ipairs(AUTO_CRAFT_RECIPES) do
+    AUTO_CRAFT_BY_ID[r.id] = r
+    CraftBatches[r.id] = r.defaultBatch
+end
+
+-- Sinkronkan data resep jika TempaConfig bisa di-require di client
+pcall(function()
+    local tcMod = ReplicatedStorage:FindFirstChild("TempaConfig")
+    if tcMod and tcMod:IsA("ModuleScript") then
+        local tc = require(tcMod)
+        if type(tc) == "table" and type(tc.Resep) == "table" then
+            for _, r in ipairs(AUTO_CRAFT_RECIPES) do
+                local srv = tc.Resep[r.id]
+                if type(srv) == "table" then
+                    r.stasiun = srv.stasiun or r.stasiun
+                    r.jenis = srv.jenis or r.jenis
+                    r.bahan = srv.bahan or r.bahan
+                    r.serpihan = srv.serpihan or r.serpihan
+                    r.pusaka = srv.pusaka or r.pusaka
+                    r.maksBatch = tonumber(srv.maksBatch) or r.maksBatch
+                    CraftBatches[r.id] = math.clamp(CraftBatches[r.id], 1, r.maksBatch)
+                end
+            end
+        end
+    end
+end)
+
+local SelectedTargets, SelectedCraft, SelectedAutoCraft, SelectedRestock, SelectedFeed = {}, {}, {}, {}, {}
 local TELEPORT_DELAY = 0.2
 local MASA_TUNGGU = 2.5
 local REPAIR_THRESHOLD_PCT = 25
@@ -83,6 +123,7 @@ local TempaStateRemote = nil
 local tempaSnapshot = nil
 local lastSnapFetch = 0
 local repairCooldown = {}
+local autoCraftCooldown = {}
 local serverAutoSwinging = false
 local lastTumbangNodeId = nil
 
@@ -427,7 +468,7 @@ local PillLayout = Instance.new("UIListLayout", PillBar)
 PillLayout.FillDirection = Enum.FillDirection.Horizontal
 PillLayout.VerticalAlignment = Enum.VerticalAlignment.Center
 PillLayout.SortOrder = Enum.SortOrder.LayoutOrder
-PillLayout.Padding = UDim.new(0, 5)
+PillLayout.Padding = UDim.new(0, 4)
 
 -- Content Inner
 local ContentInner = Instance.new("Frame")
@@ -473,7 +514,7 @@ SummaryLabel.BackgroundTransparency = 1
 SummaryLabel.Position = UDim2.new(0, 4, 0, 30)
 SummaryLabel.Size = UDim2.new(1, -8, 0, 16)
 SummaryLabel.Font = Enum.Font.GothamSemibold
-SummaryLabel.Text = "F:OFF(0) | C:OFF(0) | S:OFF(0) | P:OFF(0) | Idle"
+SummaryLabel.Text = "F:OFF(0) | C:OFF(0) | A:OFF(0) | S:OFF(0) | P:OFF(0) | Idle"
 SummaryLabel.TextColor3 = THEME.TextMuted
 SummaryLabel.TextSize = 10
 SummaryLabel.TextXAlignment = Enum.TextXAlignment.Left
@@ -725,28 +766,31 @@ local pillButtons = {}
 local suppressSearch = false
 
 local TAB_META = {
-    FARM    = { side = "AUTO FARM",  pill = "Main Farm",  header = "( Auto Farm ) Delay Settings",  selectLbl = "Select Target (SpawnBahan)",     tag = "Farm",    map = TARGET_MAPPING,  selected = SelectedTargets },
-    CRAFT   = { side = "CRAFT FARM", pill = "Craft Farm", header = "( Craft Farm ) Delay Settings", selectLbl = "Select Target (BahanCraft)",     tag = "Craft",   map = CRAFT_MAPPING,   selected = SelectedCraft },
-    RESTOCK = { side = "RESTOCK",    pill = "Restock",    header = "( Restock ) Delay Settings",    selectLbl = "Select Item (Restock)",          tag = "Restock", map = RESTOCK_MAPPING, selected = SelectedRestock },
-    PIG     = { side = "PIG FARM",   pill = "Pig Farm",   header = "( Pig Farm ) Delay Settings",   selectLbl = "Select Feed (Pig Farm)",         tag = "Feed",    map = FEED_MAPPING,    selected = SelectedFeed },
-    MISC    = { side = "MISC",       pill = "Config",     header = "( Config ) Global Settings",    selectLbl = "Settings",                       tag = "Misc",    map = nil,             selected = nil },
+    FARM      = { side = "AUTO FARM",  pill = "Main Farm",  pillW = 64, header = "( Auto Farm ) Delay Settings",  selectLbl = "Select Target (SpawnBahan)",         tag = "Farm",      map = TARGET_MAPPING,  selected = SelectedTargets },
+    CRAFT     = { side = "CRAFT FARM", pill = "Craft Farm", pillW = 66, header = "( Craft Farm ) Delay Settings", selectLbl = "Select Target (BahanCraft)",         tag = "Craft",     map = CRAFT_MAPPING,   selected = SelectedCraft },
+    AUTOCRAFT = { side = "AUTO CRAFT", pill = "Auto Craft", pillW = 64, header = "( Auto Craft ) Delay Settings", selectLbl = "Pilih Olah (Meja) & Lebur (Tungku)", tag = "AutoCraft", isAutoCraft = true,    selected = SelectedAutoCraft },
+    RESTOCK   = { side = "RESTOCK",    pill = "Restock",    pillW = 54, header = "( Restock ) Delay Settings",    selectLbl = "Select Item (Restock)",              tag = "Restock",   map = RESTOCK_MAPPING, selected = SelectedRestock },
+    PIG       = { side = "PIG FARM",   pill = "Pig Farm",   pillW = 58, header = "( Pig Farm ) Delay Settings",   selectLbl = "Select Feed (Pig Farm)",             tag = "Feed",      map = FEED_MAPPING,    selected = SelectedFeed },
+    MISC      = { side = "MISC",       pill = "Config",     pillW = 47, header = "( Config ) Global Settings",    selectLbl = "Settings",                           tag = "Misc",      map = nil,             selected = nil },
 }
 
 local function updateSummaryAndButtons()
     local fTxt = _G.AlitHubFarmActive and "ON" or "OFF"
     local cTxt = _G.AlitHubCraftActive and "ON" or "OFF"
+    local aTxt = _G.AlitHubAutoCraftActive and "ON" or "OFF"
     local rTxt = _G.AlitHubRestockActive and "ON" or "OFF"
     local pTxt = _G.AlitHubPigActive and "ON" or "OFF"
     SummaryLabel.Text = string.format(
-        "F:%s(%d) | C:%s(%d) | S:%s(%d) | P:%s(%d) | %s",
-        fTxt, #SelectedTargets, cTxt, #SelectedCraft, rTxt, #SelectedRestock, pTxt, #SelectedFeed, liveStatusText
+        "F:%s(%d) | C:%s(%d) | A:%s(%d) | S:%s(%d) | P:%s(%d) | %s",
+        fTxt, #SelectedTargets, cTxt, #SelectedCraft, aTxt, #SelectedAutoCraft, rTxt, #SelectedRestock, pTxt, #SelectedFeed, liveStatusText
     )
 
     local isActive = (currentTab == "FARM" and _G.AlitHubFarmActive)
         or (currentTab == "CRAFT" and _G.AlitHubCraftActive)
+        or (currentTab == "AUTOCRAFT" and _G.AlitHubAutoCraftActive)
         or (currentTab == "RESTOCK" and _G.AlitHubRestockActive)
         or (currentTab == "PIG" and _G.AlitHubPigActive)
-        or (currentTab == "MISC" and (_G.AlitHubFarmActive or _G.AlitHubCraftActive or _G.AlitHubRestockActive or _G.AlitHubPigActive))
+        or (currentTab == "MISC" and (_G.AlitHubFarmActive or _G.AlitHubCraftActive or _G.AlitHubAutoCraftActive or _G.AlitHubRestockActive or _G.AlitHubPigActive))
 
     if isActive then
         StartBtn.BackgroundColor3 = THEME.GoldItem
@@ -808,11 +852,98 @@ end
 
 local function rebuildItemList()
     for _, child in ipairs(ItemScroll:GetChildren()) do
-        if child:IsA("TextButton") then child:Destroy() end
+        if child:IsA("TextButton") or child:IsA("Frame") then child:Destroy() end
     end
 
     local meta = TAB_META[currentTab]
-    if not meta or not meta.map then return end
+    if not meta then return end
+    local query = string.lower(SearchBox.Text or "")
+
+    if meta.isAutoCraft then
+        for idx, rec in ipairs(AUTO_CRAFT_RECIPES) do
+            local fullLabel = string.format("[%s] %s (%s)", rec.stasiun, rec.nama, rec.desc)
+            if query == "" or string.find(string.lower(fullLabel), query, 1, true) then
+                local container = Instance.new("Frame")
+                container.Name = "AutoCraft_" .. rec.id
+                container.Parent = ItemScroll
+                container.LayoutOrder = idx
+                container.BackgroundTransparency = 1
+                container.Size = UDim2.new(1, -2, 0, 28)
+
+                local row = Instance.new("TextButton")
+                row.Parent = container
+                row.Size = UDim2.new(1, -92, 1, 0)
+                row.Text = "  " .. fullLabel
+                row.TextSize = 10
+                row.TextXAlignment = Enum.TextXAlignment.Left
+                row.TextTruncate = Enum.TextTruncate.AtEnd
+                row.AutoButtonColor = false
+                addCorner(row, 6)
+                local stroke = addStroke(row, Color3.fromRGB(44, 44, 52), 1)
+
+                local selectedTbl = meta.selected
+                styleItemRow(row, stroke, table.find(selectedTbl, rec.id) ~= nil)
+
+                row.Activated:Connect(function()
+                    local pos = table.find(selectedTbl, rec.id)
+                    if pos then
+                        table.remove(selectedTbl, pos)
+                        styleItemRow(row, stroke, false)
+                    else
+                        table.insert(selectedTbl, rec.id)
+                        styleItemRow(row, stroke, true)
+                    end
+                    updateSummaryAndButtons()
+                end)
+
+                local batchBox = Instance.new("TextBox")
+                batchBox.Parent = container
+                batchBox.BackgroundColor3 = THEME.BgCard
+                batchBox.Position = UDim2.new(1, -88, 0.5, -12)
+                batchBox.Size = UDim2.new(0, 42, 0, 24)
+                batchBox.Font = Enum.Font.GothamBold
+                batchBox.Text = tostring(CraftBatches[rec.id] or rec.defaultBatch)
+                batchBox.TextColor3 = THEME.Gold
+                batchBox.TextSize = 10
+                batchBox.ClearTextOnFocus = false
+                addCorner(batchBox, 6)
+                addStroke(batchBox, THEME.StrokeMuted, 1)
+
+                batchBox.FocusLost:Connect(function()
+                    local num = tonumber(batchBox.Text)
+                    if num then
+                        local clamped = math.clamp(math.floor(num), 1, rec.maksBatch)
+                        CraftBatches[rec.id] = clamped
+                        batchBox.Text = tostring(clamped)
+                    else
+                        batchBox.Text = tostring(CraftBatches[rec.id] or rec.defaultBatch)
+                    end
+                end)
+
+                local maksBtn = Instance.new("TextButton")
+                maksBtn.Parent = container
+                maksBtn.BackgroundColor3 = THEME.BgCard
+                maksBtn.Position = UDim2.new(1, -42, 0.5, -12)
+                maksBtn.Size = UDim2.new(0, 42, 0, 24)
+                maksBtn.Font = Enum.Font.GothamBold
+                maksBtn.Text = "x" .. tostring(rec.maksBatch)
+                maksBtn.TextColor3 = THEME.TextWhite
+                maksBtn.TextSize = 10
+                maksBtn.AutoButtonColor = false
+                addCorner(maksBtn, 6)
+                addStroke(maksBtn, THEME.BorderGold, 1)
+
+                maksBtn.Activated:Connect(function()
+                    CraftBatches[rec.id] = rec.maksBatch
+                    batchBox.Text = tostring(rec.maksBatch)
+                end)
+            end
+        end
+        ItemScroll.CanvasSize = UDim2.new(0, 0, 0, ItemLayout.AbsoluteContentSize.Y + 4)
+        return
+    end
+
+    if not meta.map then return end
 
     local keys = {}
     for disp in pairs(meta.map) do
@@ -820,7 +951,6 @@ local function rebuildItemList()
     end
     table.sort(keys)
 
-    local query = string.lower(SearchBox.Text or "")
     for idx, disp in ipairs(keys) do
         local val = meta.map[disp]
         local fullLabel = string.format("[%s] %s  |  %s", meta.tag, disp, val)
@@ -898,7 +1028,7 @@ local function switchTab(tabKey)
     updateSummaryAndButtons()
 end
 
-local TAB_ORDER = {"FARM", "CRAFT", "RESTOCK", "PIG", "MISC"}
+local TAB_ORDER = {"FARM", "CRAFT", "AUTOCRAFT", "RESTOCK", "PIG", "MISC"}
 for idx, key in ipairs(TAB_ORDER) do
     local meta = TAB_META[key]
     local holder = Instance.new("TextButton")
@@ -938,11 +1068,11 @@ for idx, key in ipairs(TAB_ORDER) do
     pill.Parent = PillBar
     pill.LayoutOrder = idx
     pill.BackgroundColor3 = THEME.BgMain
-    pill.Size = UDim2.new(0, 68, 0, 26)
+    pill.Size = UDim2.new(0, meta.pillW or 58, 0, 26)
     pill.Font = Enum.Font.GothamSemibold
     pill.Text = meta.pill
     pill.TextColor3 = THEME.TextMuted
-    pill.TextSize = 10
+    pill.TextSize = 9
     pill.AutoButtonColor = false
     addCorner(pill, 13)
     local stroke = addStroke(pill, THEME.StrokeMuted, 1)
@@ -955,7 +1085,7 @@ GearPill.Name = "GearPill"
 GearPill.Parent = PillBar
 GearPill.LayoutOrder = 99
 GearPill.BackgroundColor3 = THEME.BgMain
-GearPill.Size = UDim2.new(0, 32, 0, 26)
+GearPill.Size = UDim2.new(0, 26, 0, 26)
 GearPill.Font = Enum.Font.GothamBold
 GearPill.Text = "⚙"
 GearPill.TextColor3 = THEME.TextMuted
@@ -1034,6 +1164,7 @@ end)
 createMiscRow("Clear All Selected Items", "CLEAR ALL", function()
     clearTable(SelectedTargets)
     clearTable(SelectedCraft)
+    clearTable(SelectedAutoCraft)
     clearTable(SelectedRestock)
     clearTable(SelectedFeed)
     updateSummaryAndButtons()
@@ -1056,7 +1187,10 @@ StartBtn.Activated:Connect(function()
         liveStatusText = (#SelectedTargets > 0) and "Farm Running" or "Pilih target dulu!"
     elseif currentTab == "CRAFT" then
         _G.AlitHubCraftActive = true
-        liveStatusText = (#SelectedCraft > 0) and "Craft Running" or "Pilih batu/pohon!"
+        liveStatusText = (#SelectedCraft > 0) and "Craft Farm Running" or "Pilih batu/pohon!"
+    elseif currentTab == "AUTOCRAFT" then
+        _G.AlitHubAutoCraftActive = true
+        liveStatusText = (#SelectedAutoCraft > 0) and "Auto Craft ON" or "Pilih resep dulu!"
     elseif currentTab == "RESTOCK" then
         _G.AlitHubRestockActive = true
         liveStatusText = (#SelectedRestock > 0) and "Restock Running" or "Pilih item dulu!"
@@ -1066,6 +1200,7 @@ StartBtn.Activated:Connect(function()
     elseif currentTab == "MISC" then
         _G.AlitHubFarmActive = true
         _G.AlitHubCraftActive = true
+        _G.AlitHubAutoCraftActive = true
         _G.AlitHubRestockActive = true
         _G.AlitHubPigActive = true
         liveStatusText = "All Running"
@@ -1078,6 +1213,8 @@ StopBtn.Activated:Connect(function()
         _G.AlitHubFarmActive = false
     elseif currentTab == "CRAFT" then
         _G.AlitHubCraftActive = false
+    elseif currentTab == "AUTOCRAFT" then
+        _G.AlitHubAutoCraftActive = false
     elseif currentTab == "RESTOCK" then
         _G.AlitHubRestockActive = false
     elseif currentTab == "PIG" then
@@ -1085,10 +1222,11 @@ StopBtn.Activated:Connect(function()
     elseif currentTab == "MISC" then
         _G.AlitHubFarmActive = false
         _G.AlitHubCraftActive = false
+        _G.AlitHubAutoCraftActive = false
         _G.AlitHubRestockActive = false
         _G.AlitHubPigActive = false
     end
-    if not (_G.AlitHubFarmActive or _G.AlitHubCraftActive or _G.AlitHubRestockActive or _G.AlitHubPigActive) then
+    if not (_G.AlitHubFarmActive or _G.AlitHubCraftActive or _G.AlitHubAutoCraftActive or _G.AlitHubRestockActive or _G.AlitHubPigActive) then
         liveStatusText = "Idle"
     end
     updateSummaryAndButtons()
@@ -1096,11 +1234,21 @@ end)
 
 SelectAllBtn.Activated:Connect(function()
     local meta = TAB_META[currentTab]
-    if not meta or not meta.map then return end
-    for _, val in pairs(meta.map) do
-        if not table.find(meta.selected, val) then
-            table.insert(meta.selected, val)
+    if not meta then return end
+    if meta.isAutoCraft then
+        for _, r in ipairs(AUTO_CRAFT_RECIPES) do
+            if not table.find(meta.selected, r.id) then
+                table.insert(meta.selected, r.id)
+            end
         end
+    elseif meta.map then
+        for _, val in pairs(meta.map) do
+            if not table.find(meta.selected, val) then
+                table.insert(meta.selected, val)
+            end
+        end
+    else
+        return
     end
     rebuildItemList()
     updateSummaryAndButtons()
@@ -1278,7 +1426,7 @@ local function refreshTempaSnapshot(forceRefresh)
     findGameRemotes()
     if not TempaAksiRemote then return tempaSnapshot end
     local now = os.clock()
-    if not forceRefresh and tempaSnapshot and (now - lastSnapFetch) < 4 then
+    if not forceRefresh and tempaSnapshot and (now - lastSnapFetch) < 3 then
         return tempaSnapshot
     end
     local ok, res = pcall(function()
@@ -1339,7 +1487,7 @@ local function hasRepairBahan(snap, bahanReq)
     return true
 end
 
-local function findMyCraftStation()
+local function findStationModel(stasiun)
     local kiosAktif = workspace:FindFirstChild("KiosAktif")
     local myKios = kiosAktif and (
         kiosAktif:FindFirstChild("Kios_" .. LocalPlayer.Name)
@@ -1350,8 +1498,19 @@ local function findMyCraftStation()
     end
     if not myKios then return nil, nil end
     local modelFolder = myKios:FindFirstChild("Model")
-    local craftModel = (modelFolder and modelFolder:FindFirstChild("Craft")) or myKios:FindFirstChild("Craft", true)
-    return craftModel, myKios
+    local targetModel
+    if stasiun == "Tungku" then
+        local furnaceFolder = myKios:FindFirstChild("Furnace")
+        targetModel = (modelFolder and (modelFolder:FindFirstChild("FurnaceModel") or modelFolder:FindFirstChild("pFurnace")))
+            or (furnaceFolder and furnaceFolder:FindFirstChild("FurnaceModel"))
+            or myKios:FindFirstChild("FurnaceModel", true)
+            or myKios:FindFirstChild("pFurnace", true)
+    else
+        targetModel = (modelFolder and (modelFolder:FindFirstChild("Craft") or modelFolder:FindFirstChild("pCraft")))
+            or myKios:FindFirstChild("Craft", true)
+            or myKios:FindFirstChild("pCraft", true)
+    end
+    return targetModel, myKios
 end
 
 local function isToolEntryRepaired(snap, kunci, prevDur)
@@ -1368,12 +1527,12 @@ local function isToolEntryRepaired(snap, kunci, prevDur)
     return false
 end
 
--- Teleport ke meja Craft, tunggu chunk/posisi tersinkron ke server, dan STAY di meja Craft sampai selesai
-local function moveAndStayAtCraft(root)
+-- Teleport ke stasiun (Craft / FurnaceModel), tunggu sinkron ke server (>= 1.2s), dan STAY di stasiun
+local function moveAndStayAtStation(root, stasiun, isActiveFn)
     if not root or not root.Parent then return nil end
     local didTeleport = false
-    local craftModel, myKios = findMyCraftStation()
-    if not craftModel and myKios then
+    local stationModel, myKios = findStationModel(stasiun)
+    if not stationModel and myKios then
         local okP, pivot = pcall(function() return myKios:GetPivot() end)
         if okP and pivot then
             didTeleport = true
@@ -1383,15 +1542,15 @@ local function moveAndStayAtCraft(root)
                 pcall(function() LocalPlayer:RequestStreamAroundAsync(pivot.Position) end)
             end)
             local t0 = os.clock()
-            while not craftModel and os.clock() - t0 < 2.0 do
-                craftModel = findMyCraftStation()
-                if craftModel then break end
+            while not stationModel and os.clock() - t0 < 2.0 do
+                stationModel = findStationModel(stasiun)
+                if stationModel then break end
                 task.wait(0.1)
             end
         end
     end
 
-    local targetObj = craftModel or myKios
+    local targetObj = stationModel or myKios
     if not targetObj then
         if root and root.Parent then root.Anchored = false end
         return nil
@@ -1426,7 +1585,7 @@ local function moveAndStayAtCraft(root)
         local settleSec = math.max(TELEPORT_DELAY + 1.0, 1.2)
         local tSettle = os.clock()
         while os.clock() - tSettle < settleSec do
-            if not _G.AlitHubAutoRepair or _G.RHubSessionToken ~= sessionToken then break end
+            if (isActiveFn and not isActiveFn()) or _G.RHubSessionToken ~= sessionToken then break end
             if not root or not root.Parent then break end
             if (root.Position - stationPos).Magnitude > 8 then
                 instantTeleportTo(root, standCF)
@@ -1435,6 +1594,25 @@ local function moveAndStayAtCraft(root)
         end
     end
     return standCF, stationPos, targetObj
+end
+
+local function tapStationPromptIfNeeded(targetObj)
+    if not targetObj then return end
+    local cp = findBestPrompt(targetObj)
+    if cp and cp.Enabled then
+        pcall(function()
+            cp:InputHoldBegin()
+            task.wait((tonumber(cp.HoldDuration) or 1) + 0.15)
+            cp:InputHoldEnd()
+            if fireproximityprompt then fireproximityprompt(cp) end
+        end)
+        task.wait(0.35)
+        for _, g in ipairs(PlayerGui:GetChildren()) do
+            if g:IsA("ScreenGui") and string.find(g.Name, "Tempa", 1, true) then
+                g.Enabled = false
+            end
+        end
+    end
 end
 
 local function checkAndAutoRepair(onlyJenis, forceRefresh)
@@ -1483,7 +1661,9 @@ local function checkAndAutoRepair(onlyJenis, forceRefresh)
 
     -- Pindah & STAY di meja Craft sebelum repair berjalan
     setLiveStatus("Ke meja Craft...")
-    local standCF, stationPos, craftTargetObj = moveAndStayAtCraft(root)
+    local standCF, stationPos, craftTargetObj = moveAndStayAtStation(root, "Meja", function()
+        return _G.AlitHubAutoRepair == true
+    end)
     if not TempaAksiRemote then return false end
 
     local repairedAny = false
@@ -1504,19 +1684,8 @@ local function checkAndAutoRepair(onlyJenis, forceRefresh)
             end
 
             -- Jika setelah beberapa percobaan server masih menolak, buka prompt meja Craft sebentar
-            if attempts == 3 and craftTargetObj then
-                local cp = findBestPrompt(craftTargetObj)
-                if cp and cp.Enabled then
-                    pcall(function()
-                        cp:InputHoldBegin()
-                        task.wait((tonumber(cp.HoldDuration) or 1) + 0.15)
-                        cp:InputHoldEnd()
-                        if fireproximityprompt then fireproximityprompt(cp) end
-                    end)
-                    task.wait(0.4)
-                    local tg = PlayerGui:FindFirstChild("TempaGui")
-                    if tg and tg:IsA("ScreenGui") then tg.Enabled = false end
-                end
+            if attempts == 3 then
+                tapStationPromptIfNeeded(craftTargetObj)
             end
 
             snap = refreshTempaSnapshot(true) or snap
@@ -1597,6 +1766,183 @@ local function checkAndAutoRepair(onlyJenis, forceRefresh)
         task.wait(0.3)
     end
     return repairedAny
+end
+
+-- [[ SISTEM AUTO CRAFT (OLAH DI Craft & LEBUR DI FurnaceModel + ANTRIAN BATCH) ]]
+local function getStationQueueInfo(snap, stasiun)
+    local antrian = (snap and snap.antrian and snap.antrian[stasiun]) or {}
+    local slotMaks = (snap and snap.slot and tonumber(snap.slot[stasiun])) or ((stasiun == "Meja") and 2 or 1)
+    return antrian, slotMaks, (#antrian < slotMaks)
+end
+
+local function hasCraftMaterials(snap, rec, qty)
+    if not snap or not rec then return false end
+    qty = math.clamp(math.floor(tonumber(qty) or 1), 1, rec.maksBatch or 100)
+    for itemId, reqPerUnit in pairs(rec.bahan or {}) do
+        local punya = (itemId == "SerpihanArwah")
+            and (tonumber(snap.serpihan) or 0)
+            or (tonumber(snap.bahan and snap.bahan[itemId]) or 0)
+        if punya < (reqPerUnit * qty) then
+            return false
+        end
+    end
+    if rec.serpihan and (tonumber(snap.serpihan) or 0) < (rec.serpihan * qty) then
+        return false
+    end
+    if rec.pusaka then
+        local punyaPusaka = tonumber(snap.pusaka and snap.pusaka[rec.pusaka]) or 0
+        if (punyaPusaka - 1) < qty then
+            return false
+        end
+    end
+    return true
+end
+
+local function checkAndAutoCraft(forceRefresh)
+    if not _G.AlitHubAutoCraftActive or #SelectedAutoCraft == 0 then return false end
+    local snap = refreshTempaSnapshot(forceRefresh)
+    if not snap then return false end
+
+    local char = LocalPlayer.Character
+    local root = char and char:FindFirstChild("HumanoidRootPart")
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    if not root or not hum or hum.Health <= 0 then return false end
+
+    local now = os.clock()
+    local workStations = {}
+    for _, recId in ipairs(SelectedAutoCraft) do
+        local rec = AUTO_CRAFT_BY_ID[recId]
+        if rec and (autoCraftCooldown[recId] or 0) <= now then
+            if not (rec.stasiun == "Tungku" and not snap.tungku) then
+                local antrian, _, hasSpace = getStationQueueInfo(snap, rec.stasiun)
+                local hasReadyClaim = false
+                for _, item in ipairs(antrian) do
+                    if item.status == "siap" and (item.jenis == "olah" or item.jenis == "lebur") then
+                        hasReadyClaim = true
+                        break
+                    end
+                end
+                local batch = math.clamp(math.floor(CraftBatches[recId] or rec.defaultBatch or 1), 1, rec.maksBatch or 100)
+                if hasReadyClaim or (hasSpace and hasCraftMaterials(snap, rec, batch)) then
+                    workStations[rec.stasiun] = workStations[rec.stasiun] or {}
+                    table.insert(workStations[rec.stasiun], rec)
+                end
+            end
+        end
+    end
+
+    if not workStations.Meja and not workStations.Tungku then
+        return false
+    end
+
+    local craftedAny = false
+    for _, stasiun in ipairs({"Meja", "Tungku"}) do
+        local jobs = workStations[stasiun]
+        if jobs and #jobs > 0 and _G.AlitHubAutoCraftActive and _G.RHubSessionToken == sessionToken then
+            local stationLabel = (stasiun == "Tungku") and "Tungku" or "Craft"
+            setLiveStatus("Ke " .. stationLabel .. "...")
+            local standCF, stationPos, stationObj = moveAndStayAtStation(root, stasiun, function()
+                return _G.AlitHubAutoCraftActive == true
+            end)
+
+            if TempaAksiRemote and root and root.Parent and hum and hum.Health > 0 then
+                snap = refreshTempaSnapshot(true) or snap
+
+                local antrianNow = (snap.antrian and snap.antrian[stasiun]) or {}
+                for _, item in ipairs(antrianNow) do
+                    if item.status == "siap" and (item.jenis == "olah" or item.jenis == "lebur") and item.id ~= nil then
+                        pcall(function()
+                            return TempaAksiRemote:InvokeServer({ aksi = "buka", stasiun = stasiun, id = item.id })
+                        end)
+                        task.wait(0.2)
+                    end
+                end
+                snap = refreshTempaSnapshot(true) or snap
+
+                local _, slotMaks, hasSpace = getStationQueueInfo(snap, stasiun)
+                local passGuard = 0
+                while hasSpace and passGuard < slotMaks and _G.AlitHubAutoCraftActive and _G.RHubSessionToken == sessionToken do
+                    passGuard += 1
+                    local queuedOneThisPass = false
+
+                    for _, rec in ipairs(jobs) do
+                        if not _G.AlitHubAutoCraftActive or _G.RHubSessionToken ~= sessionToken then break end
+                        local antrianCur, _, spaceCur = getStationQueueInfo(snap, stasiun)
+                        if not spaceCur then break end
+
+                        local batch = math.clamp(math.floor(CraftBatches[rec.id] or rec.defaultBatch or 1), 1, rec.maksBatch or 100)
+                        if (autoCraftCooldown[rec.id] or 0) <= os.clock() and hasCraftMaterials(snap, rec, batch) then
+                            local attempts = 0
+                            local queued = false
+                            local prevCount = #antrianCur
+
+                            while not queued and attempts < 8 and _G.AlitHubAutoCraftActive and _G.RHubSessionToken == sessionToken do
+                                attempts += 1
+                                if not root or not root.Parent or not hum or hum.Health <= 0 then break end
+
+                                if standCF and stationPos and (root.Position - stationPos).Magnitude > 8 then
+                                    instantTeleportTo(root, standCF)
+                                    task.wait(0.6)
+                                end
+                                if attempts == 3 then
+                                    tapStationPromptIfNeeded(stationObj)
+                                end
+
+                                setLiveStatus(string.format("%s x%d (%d)", rec.nama, batch, attempts))
+                                local okA, resA = pcall(function()
+                                    return TempaAksiRemote:InvokeServer({ aksi = "antre", resep = rec.id, jumlah = batch })
+                                end)
+                                if okA and type(resA) == "table" and resA.ok then
+                                    queued = true
+                                    craftedAny = true
+                                    queuedOneThisPass = true
+                                    if resA.state then
+                                        tempaSnapshot = resA.state
+                                        lastSnapFetch = os.clock()
+                                        snap = resA.state
+                                    else
+                                        snap = refreshTempaSnapshot(true) or snap
+                                    end
+                                    break
+                                end
+
+                                snap = refreshTempaSnapshot(true) or snap
+                                local antrianAfter, _, spaceAfter = getStationQueueInfo(snap, stasiun)
+                                if #antrianAfter > prevCount then
+                                    queued = true
+                                    craftedAny = true
+                                    queuedOneThisPass = true
+                                    break
+                                elseif not spaceAfter or not hasCraftMaterials(snap, rec, batch) then
+                                    autoCraftCooldown[rec.id] = os.clock() + 5
+                                    break
+                                end
+
+                                setLiveStatus(string.format("Stay di %s (%d/8)...", stationLabel, attempts))
+                                task.wait(0.85)
+                            end
+
+                            if queued then
+                                setLiveStatus(string.format("Masuk antrian: %s x%d", rec.nama, batch))
+                                task.wait(0.3)
+                            else
+                                autoCraftCooldown[rec.id] = os.clock() + 6
+                            end
+                        end
+                    end
+
+                    if not queuedOneThisPass then break end
+                    _, slotMaks, hasSpace = getStationQueueInfo(snap, stasiun)
+                end
+            end
+        end
+    end
+
+    if craftedAny then
+        setLiveStatus("Craft aktif! Lanjut farm...")
+        task.wait(0.25)
+    end
+    return craftedAny
 end
 
 -- Mencari tool terbaik di Character / Backpack tanpa yield
@@ -1766,7 +2112,7 @@ end
 
 -- BYPASS AFK KICK PROTECTOR
 LocalPlayer.Idled:Connect(function()
-    if _G.RHubSessionToken == sessionToken and (_G.AlitHubFarmActive or _G.AlitHubCraftActive or _G.AlitHubRestockActive or _G.AlitHubPigActive) then
+    if _G.RHubSessionToken == sessionToken and (_G.AlitHubFarmActive or _G.AlitHubCraftActive or _G.AlitHubAutoCraftActive or _G.AlitHubRestockActive or _G.AlitHubPigActive) then
         local vu = game:GetService("VirtualUser")
         pcall(function()
             vu:Button2Down(Vector2.new(0, 0), workspace.CurrentCamera.CFrame)
@@ -1783,9 +2129,12 @@ task.spawn(function()
         local root = char and char:FindFirstChild("HumanoidRootPart")
         local hum = char and char:FindFirstChildOfClass("Humanoid")
 
-        -- 0. AUTO REPAIR PASSIVE CHECK (JIKA AKTIF)
+        -- 0. AUTO REPAIR & AUTO CRAFT CHECK (JIKA AKTIF)
         if _G.AlitHubAutoRepair and root and hum and hum.Health > 0 then
             checkAndAutoRepair(nil, false)
+        end
+        if _G.AlitHubAutoCraftActive and root and hum and hum.Health > 0 then
+            checkAndAutoCraft(false)
         end
 
         -- 1. AUTO FARM SPAWNBAHAN (Target terdekat lebih dulu)
@@ -1958,6 +2307,9 @@ task.spawn(function()
 
                             if _G.AlitHubAutoRepair then
                                 checkAndAutoRepair(bestJenis, true)
+                            end
+                            if _G.AlitHubAutoCraftActive then
+                                checkAndAutoCraft(true)
                             end
 
                             setLiveStatus("Craft Running")
