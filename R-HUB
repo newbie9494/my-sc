@@ -1542,7 +1542,7 @@ local function moveAndStayAtStation(root, stasiun, isActiveFn)
     end
 
     local standPos = stationPos + Vector3.new(0, 2.5, 3)
-    local standCF = CFrame.lookAt(standPos, Vector3.new(stationPos.X, stationPos.Y + 1, stationPos.Z))
+    local standCF = CFrame.lookAt(standPos, Vector3.new(stationPos.X, standPos.Y, stationPos.Z))
 
     -- Jika jarak > 20 stud atau baru saja pre-teleport ke kios, sinkronkan posisi ke server (>= 1.2 detik)
     if (root.Position - stationPos).Magnitude > 20 then
@@ -2036,16 +2036,15 @@ local function waitForPromptReady(obj, preferredName, pos, timeoutSec)
     return findBestPrompt(obj, preferredName)
 end
 
--- Teleport + Anchor sementara + Arahkan Kamera tiap RenderStepped agar PromptShown aktif + Tahan InputHoldBegin
+-- Teleport normal (tanpa mengunci Anchored agar tidak kaku) + Arahkan Kamera + Hold E (+1 detik ekstra)
 local function aimTeleportAndTrigger(root, standCF, prompt, lookPos, keepAnchoredAfter)
     if not root or not root.Parent or not prompt or not prompt.Enabled or not lookPos then
         return false
     end
 
-    local shownCount, trigCount, endedCount = 0, 0, 0
+    local shownCount, trigCount = 0, 0
     local cShown = prompt.PromptShown:Connect(function() shownCount += 1 end)
     local cTrig = prompt.Triggered:Connect(function() trigCount += 1 end)
-    local cEnded = prompt.PromptButtonHoldEnded:Connect(function() endedCount += 1 end)
 
     local cam = workspace.CurrentCamera
     local camOffset = (standCF.Position - lookPos)
@@ -2064,7 +2063,9 @@ local function aimTeleportAndTrigger(root, standCF, prompt, lookPos, keepAnchore
     end)
 
     local ok, err = pcall(function()
-        root.Anchored = true
+        if root.Anchored and not keepAnchoredAfter then
+            root.Anchored = false
+        end
         instantTeleportTo(root, standCF)
 
         local waitDelay = math.max(TELEPORT_DELAY, 0.15)
@@ -2076,10 +2077,10 @@ local function aimTeleportAndTrigger(root, standCF, prompt, lookPos, keepAnchore
 
         if prompt.Parent and prompt.Enabled then
             local holdDur = tonumber(prompt.HoldDuration) or 0.5
+            local maxHold = holdDur + 1.0
             prompt:InputHoldBegin()
             local tHold = os.clock()
-            local maxHold = math.max(holdDur + 0.35, 0.55)
-            while trigCount == 0 and endedCount == 0 and (os.clock() - tHold) < maxHold do
+            while trigCount == 0 and (os.clock() - tHold) < maxHold do
                 if _G.RHubSessionToken ~= sessionToken or not prompt.Parent or not prompt.Enabled then break end
                 task.wait(0.03)
             end
@@ -2096,7 +2097,6 @@ local function aimTeleportAndTrigger(root, standCF, prompt, lookPos, keepAnchore
     camConn:Disconnect()
     cShown:Disconnect()
     cTrig:Disconnect()
-    cEnded:Disconnect()
 
     if not keepAnchoredAfter and root and root.Parent then
         root.Anchored = false
@@ -2168,9 +2168,8 @@ task.spawn(function()
 
                         if bestObj and bestPos and _G.AlitHubFarmActive then
                             setLiveStatus("Farming " .. bestObj.Name)
-                            local standPos = bestPos + Vector3.new(0, 2, 0)
-                            local standCF = CFrame.lookAt(standPos, bestPos + Vector3.new(0, 1, 0))
-                            root.Anchored = true
+                            local standCF = CFrame.new(bestPos + Vector3.new(0, 2, 0))
+                            root.Anchored = false
                             instantTeleportTo(root, standCF)
                             bestPrompt = waitForPromptReady(bestObj, "AmbilPrompt", bestPos, 0.9)
                             if bestPrompt and bestPrompt.Enabled then
@@ -2257,7 +2256,6 @@ task.spawn(function()
                             local standPos = bestPos + Vector3.new(0, 2.5, 2.5)
                             local standCF = CFrame.lookAt(standPos, Vector3.new(bestPos.X, standPos.Y, bestPos.Z))
 
-                            root.Anchored = true
                             instantTeleportTo(root, standCF)
                             bestPrompt = waitForPromptReady(bestNode, "TebangPrompt", bestPos, 1.0)
 
