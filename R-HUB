@@ -1,4 +1,4 @@
--- [[ R-HUB - TELEPORT INSTAN + CRAFT FARM (BahanCraft) + RESTOCK & PIG FARM + REJOIN ]]
+-- [[ R-HUB - TELEPORT INSTAN + CRAFT FARM (BahanCraft) + AUTO REPAIR + RESTOCK & PIG FARM + REJOIN ]]
 if not game:IsLoaded() then game.Loaded:Wait() end
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -15,6 +15,7 @@ _G.AlitHubFarmActive = false
 _G.AlitHubCraftActive = false
 _G.AlitHubRestockActive = false
 _G.AlitHubPigActive = false
+_G.AlitHubAutoRepair = false
 local sessionToken = {}
 _G.RHubSessionToken = sessionToken
 task.wait(0.1)
@@ -72,10 +73,16 @@ local FEED_MAPPING = {
 local SelectedTargets, SelectedCraft, SelectedRestock, SelectedFeed = {}, {}, {}, {}
 local TELEPORT_DELAY = 0.2
 local MASA_TUNGGU = 2.5
+local REPAIR_THRESHOLD_PCT = 25
 local liveStatusText = "Idle"
 
--- [[ DETEKSI REMOTE TambangFx VIA ATRIBUT LID (TANPA require RemoteRegistry) ]]
+-- [[ DETEKSI REMOTE TambangFx & Tempa VIA ATRIBUT LID (TANPA require RemoteRegistry) ]]
 local TambangFxRemote = nil
+local TempaAksiRemote = nil
+local TempaStateRemote = nil
+local tempaSnapshot = nil
+local lastSnapFetch = 0
+local repairCooldown = {}
 local serverAutoSwinging = false
 local lastTumbangNodeId = nil
 
@@ -92,23 +99,50 @@ local function hookTambangFx(remote)
     end)
 end
 
-local function findTambangFx()
-    if TambangFxRemote and TambangFxRemote.Parent then
-        return TambangFxRemote
-    end
-    for _, desc in ipairs(ReplicatedStorage:GetDescendants()) do
-        if desc:IsA("RemoteEvent") and desc:GetAttribute("LID") == "TambangFx" then
-            hookTambangFx(desc)
-            return desc
-        end
-    end
-    return nil
+local function hookTempaState(remote)
+    if not remote or remote == TempaStateRemote then return end
+    TempaStateRemote = remote
+    remote.OnClientEvent:Connect(function(snap)
+        if _G.RHubSessionToken ~= sessionToken or type(snap) ~= "table" then return end
+        tempaSnapshot = snap
+        lastSnapFetch = os.clock()
+    end)
 end
 
-findTambangFx()
+local function findGameRemotes()
+    if not (TambangFxRemote and TambangFxRemote.Parent) then TambangFxRemote = nil end
+    if not (TempaAksiRemote and TempaAksiRemote.Parent) then TempaAksiRemote = nil end
+    if not (TempaStateRemote and TempaStateRemote.Parent) then TempaStateRemote = nil end
+    if TambangFxRemote and TempaAksiRemote and TempaStateRemote then
+        return
+    end
+    for _, desc in ipairs(ReplicatedStorage:GetDescendants()) do
+        local lid = desc:GetAttribute("LID")
+        if lid == "TambangFx" and desc:IsA("RemoteEvent") then
+            hookTambangFx(desc)
+        elseif lid == "TempaAksi" and desc:IsA("RemoteFunction") then
+            TempaAksiRemote = desc
+        elseif lid == "TempaState" and desc:IsA("RemoteEvent") then
+            hookTempaState(desc)
+        end
+    end
+end
+
+local function findTambangFx()
+    findGameRemotes()
+    return TambangFxRemote
+end
+
+findGameRemotes()
 ReplicatedStorage.DescendantAdded:Connect(function(desc)
-    if _G.RHubSessionToken == sessionToken and desc:IsA("RemoteEvent") and desc:GetAttribute("LID") == "TambangFx" then
+    if _G.RHubSessionToken ~= sessionToken then return end
+    local lid = desc:GetAttribute("LID")
+    if lid == "TambangFx" and desc:IsA("RemoteEvent") then
         hookTambangFx(desc)
+    elseif lid == "TempaAksi" and desc:IsA("RemoteFunction") then
+        TempaAksiRemote = desc
+    elseif lid == "TempaState" and desc:IsA("RemoteEvent") then
+        hookTempaState(desc)
     end
 end)
 
@@ -495,6 +529,7 @@ end
 
 createDelayRow("Teleport Delay (sec)", TELEPORT_DELAY, 2, function(v) TELEPORT_DELAY = v end)
 createDelayRow("Harvest Wait (sec)", MASA_TUNGGU, 28, function(v) MASA_TUNGGU = v end)
+createDelayRow("Auto Repair At (%)", REPAIR_THRESHOLD_PCT, 54, function(v) REPAIR_THRESHOLD_PCT = math.clamp(v, 0, 99) end)
 
 local ListSection = Instance.new("Frame")
 ListSection.Name = "ListSection"
@@ -507,12 +542,27 @@ local SelectHeader = Instance.new("TextLabel")
 SelectHeader.Parent = ListSection
 SelectHeader.BackgroundTransparency = 1
 SelectHeader.Position = UDim2.new(0, 4, 0, 0)
-SelectHeader.Size = UDim2.new(1, -8, 0, 16)
+SelectHeader.Size = UDim2.new(1, -138, 0, 18)
 SelectHeader.Font = Enum.Font.Gotham
 SelectHeader.Text = "Select Target (SpawnBahan)"
 SelectHeader.TextColor3 = THEME.TextMuted
 SelectHeader.TextSize = 11
 SelectHeader.TextXAlignment = Enum.TextXAlignment.Left
+
+local RepairToggleBtn = Instance.new("TextButton")
+RepairToggleBtn.Name = "RepairToggleBtn"
+RepairToggleBtn.Parent = ListSection
+RepairToggleBtn.BackgroundColor3 = THEME.BgCard
+RepairToggleBtn.Position = UDim2.new(1, -126, 0, -1)
+RepairToggleBtn.Size = UDim2.new(0, 126, 0, 19)
+RepairToggleBtn.Font = Enum.Font.GothamBold
+RepairToggleBtn.Text = "Auto Repair: OFF"
+RepairToggleBtn.TextColor3 = THEME.TextMuted
+RepairToggleBtn.TextSize = 10
+RepairToggleBtn.AutoButtonColor = false
+RepairToggleBtn.Visible = false
+addCorner(RepairToggleBtn, 6)
+local RepairToggleStroke = addStroke(RepairToggleBtn, THEME.StrokeMuted, 1)
 
 local SearchBox = Instance.new("TextBox")
 SearchBox.Parent = ListSection
@@ -723,12 +773,12 @@ end
 local function refreshDelayLayout()
     if delayExpanded then
         DelayPanel.Visible = true
-        DelayPanel.Size = UDim2.new(1, 0, 0, 56)
+        DelayPanel.Size = UDim2.new(1, 0, 0, 82)
         DelayArrow.Text = "▲"
-        ListSection.Position = UDim2.new(0, 0, 0, 108)
-        ListSection.Size = UDim2.new(1, 0, 1, -146)
-        MiscSection.Position = UDim2.new(0, 0, 0, 108)
-        MiscSection.Size = UDim2.new(1, 0, 1, -146)
+        ListSection.Position = UDim2.new(0, 0, 0, 134)
+        ListSection.Size = UDim2.new(1, 0, 1, -172)
+        MiscSection.Position = UDim2.new(0, 0, 0, 134)
+        MiscSection.Size = UDim2.new(1, 0, 1, -172)
     else
         DelayPanel.Visible = false
         DelayPanel.Size = UDim2.new(1, 0, 0, 0)
@@ -833,6 +883,7 @@ local function switchTab(tabKey)
     MiscSection.Visible = isMisc
     SelectAllBtn.Visible = not isMisc
     ClearBtn.Visible = not isMisc
+    RepairToggleBtn.Visible = (tabKey == "CRAFT")
 
     if isMisc then
         StartBtn.Text = "⚡ START ALL"
@@ -915,7 +966,7 @@ GearPill.Activated:Connect(function()
     refreshDelayLayout()
 end)
 
--- [[ MISC TAB ITEMS (TERMASUK FITUR REJOIN AVATAR) ]]
+-- [[ MISC TAB ITEMS (TERMASUK FITUR REJOIN AVATAR & AUTO REPAIR) ]]
 createMiscRow("Rejoin Server (Rejoin Avatar)", "REJOIN", function(btn)
     btn.Text = "REJOINING..."
     setLiveStatus("Rejoining server...")
@@ -941,6 +992,33 @@ createMiscRow("Rejoin Server (Rejoin Avatar)", "REJOIN", function(btn)
         end
     end
 end, THEME.GoldItem)
+
+local syncRepairUI
+local _, MiscRepairBtn = createMiscRow("Auto Repair Tools (Normal -> Darurat)", "OFF", function()
+    _G.AlitHubAutoRepair = not _G.AlitHubAutoRepair
+    syncRepairUI()
+end)
+
+syncRepairUI = function()
+    local on = (_G.AlitHubAutoRepair == true)
+    RepairToggleBtn.Text = on and "Auto Repair: ON" or "Auto Repair: OFF"
+    RepairToggleBtn.BackgroundColor3 = on and THEME.GoldItem or THEME.BgCard
+    RepairToggleBtn.TextColor3 = on and THEME.TextDark or THEME.TextMuted
+    if RepairToggleStroke then
+        RepairToggleStroke.Color = on and THEME.Gold or THEME.StrokeMuted
+    end
+    if MiscRepairBtn then
+        MiscRepairBtn.Text = on and "ON" or "OFF"
+        MiscRepairBtn.BackgroundColor3 = on and THEME.GoldItem or THEME.BgMain
+        MiscRepairBtn.TextColor3 = on and THEME.TextDark or THEME.TextWhite
+    end
+    pcall(updateSummaryAndButtons)
+end
+
+RepairToggleBtn.Activated:Connect(function()
+    _G.AlitHubAutoRepair = not _G.AlitHubAutoRepair
+    syncRepairUI()
+end)
 
 createMiscRow("Anti-AFK Kick Protection", "ACTIVE", function(btn)
     btn.Text = "ACTIVE"
@@ -1095,6 +1173,7 @@ FloatingPigBtn.Activated:Connect(function()
 end)
 
 refreshDelayLayout()
+syncRepairUI()
 switchTab("FARM")
 
 -- [[ LOGIKA HELPER FARMING ]]
@@ -1160,72 +1239,6 @@ local function equipItem(itemName)
     return char and char:FindFirstChild(itemName) ~= nil
 end
 
--- Mencari tool terbaik di Character / Backpack tanpa yield
-local function findBestTool(priorityList, targetJenis)
-    local char = LocalPlayer.Character
-    local bp = LocalPlayer:FindFirstChild("Backpack")
-    if not char then return nil end
-
-    for _, toolName in ipairs(priorityList) do
-        local equipped = char:FindFirstChild(toolName)
-        if equipped and equipped:IsA("Tool") then
-            return equipped
-        end
-        if bp then
-            local owned = bp:FindFirstChild(toolName)
-            if owned and owned:IsA("Tool") then
-                return owned
-            end
-        end
-    end
-
-    -- Fallback berdasarkan atribut AlatTambang + Jenis + Tier tertinggi, lalu fallback nama
-    local keyword = (targetJenis == "Batu") and "beliung" or "kapak"
-    local bestTool, bestScore = nil, -1
-    local function scanContainer(container)
-        if not container then return end
-        for _, item in ipairs(container:GetChildren()) do
-            if item:IsA("Tool") then
-                local isAttrMatch = item:GetAttribute("AlatTambang") and item:GetAttribute("Jenis") == targetJenis
-                local lowerName = string.lower(item.Name)
-                local isNameMatch = string.find(lowerName, keyword, 1, true) ~= nil
-                if isAttrMatch or isNameMatch then
-                    local score = tonumber(item:GetAttribute("Tier")) or 0
-                    if string.find(lowerName, "arwah", 1, true) then
-                        score = math.max(score, 3)
-                    elseif string.find(lowerName, "besi", 1, true) then
-                        score = math.max(score, 2)
-                    elseif string.find(lowerName, "kayu", 1, true) then
-                        score = math.max(score, 1)
-                    end
-                    if score > bestScore then
-                        bestScore = score
-                        bestTool = item
-                    end
-                end
-            end
-        end
-    end
-    scanContainer(char)
-    scanContainer(bp)
-    return bestTool
-end
-
-local function equipBestTool(priorityList, targetJenis)
-    local char = LocalPlayer.Character
-    local hum = char and char:FindFirstChildOfClass("Humanoid")
-    if not char or not hum then return nil end
-    local bestTool = findBestTool(priorityList, targetJenis)
-    if bestTool then
-        if bestTool.Parent ~= char then
-            hum:EquipTool(bestTool)
-            task.wait(0.05)
-        end
-        return bestTool
-    end
-    return nil
-end
-
 local function instantTeleportTo(root, targetCFrame)
     if root and root.Parent then
         root.AssemblyLinearVelocity = Vector3.zero
@@ -1254,6 +1267,291 @@ local function getPromptWorldPos(obj, prompt)
         if ok and pivot then
             return pivot.Position
         end
+    end
+    return nil
+end
+
+-- [[ SISTEM AUTO REPAIR ALAT (PRIORITAS NORMAL + BAHAN -> FALLBACK DARURAT KOIN SAJA) ]]
+local function refreshTempaSnapshot(forceRefresh)
+    findGameRemotes()
+    if not TempaAksiRemote then return tempaSnapshot end
+    local now = os.clock()
+    if not forceRefresh and tempaSnapshot and (now - lastSnapFetch) < 4 then
+        return tempaSnapshot
+    end
+    local ok, res = pcall(function()
+        return TempaAksiRemote:InvokeServer({ aksi = "state" })
+    end)
+    if ok and type(res) == "table" and (res.ok or res.alat) then
+        tempaSnapshot = res
+        lastSnapFetch = os.clock()
+    end
+    return tempaSnapshot
+end
+
+local function isToolBrokenInSnap(toolObj)
+    if not toolObj or not tempaSnapshot or type(tempaSnapshot.alat) ~= "table" then
+        return false
+    end
+    local targetName = toolObj:GetAttribute("ToolName") or toolObj.Name
+    local normTarget = normalizeName(targetName)
+    local foundAny, foundWorking = false, false
+    for _, entry in ipairs(tempaSnapshot.alat) do
+        if normalizeName(entry.toolName or "") == normTarget then
+            foundAny = true
+            if (tonumber(entry.dur) or 0) > 0 then
+                foundWorking = true
+                break
+            end
+        end
+    end
+    return foundAny and not foundWorking
+end
+
+local function calcRepairCost(costTbl, isPandai)
+    if type(costTbl) ~= "table" then return 0, {} end
+    local koin = math.floor(tonumber(costTbl.koin) or 0)
+    local bahan = {}
+    for k, v in pairs(costTbl.bahan or {}) do
+        bahan[k] = tonumber(v) or 0
+    end
+    if isPandai then
+        koin = math.floor(koin * 0.5)
+        for k, v in pairs(bahan) do
+            bahan[k] = math.max(1, math.ceil(v * 0.5))
+        end
+    end
+    return koin, bahan
+end
+
+local function hasRepairBahan(snap, bahanReq)
+    if type(bahanReq) ~= "table" then return true end
+    for itemId, butuh in pairs(bahanReq) do
+        local punya = (itemId == "SerpihanArwah")
+            and (tonumber(snap.serpihan) or 0)
+            or (tonumber(snap.bahan and snap.bahan[itemId]) or 0)
+        if punya < (tonumber(butuh) or 0) then
+            return false
+        end
+    end
+    return true
+end
+
+local function findMyCraftStation()
+    local kiosAktif = workspace:FindFirstChild("KiosAktif")
+    local myKios = kiosAktif and (
+        kiosAktif:FindFirstChild("Kios_" .. LocalPlayer.Name)
+        or kiosAktif:FindFirstChild("Kios_" .. tostring(LocalPlayer.UserId))
+    )
+    if not myKios then
+        myKios = workspace:FindFirstChild("Kios_" .. LocalPlayer.Name)
+    end
+    if not myKios then return nil end
+    local modelFolder = myKios:FindFirstChild("Model")
+    local craftModel = (modelFolder and modelFolder:FindFirstChild("Craft")) or myKios:FindFirstChild("Craft", true)
+    return craftModel
+end
+
+local function isDistanceBlockedReason(reasonText)
+    local r = string.lower(tostring(reasonText or ""))
+    return string.find(r, "jarak", 1, true) ~= nil
+        or string.find(r, "dekat", 1, true) ~= nil
+        or string.find(r, "jauh", 1, true) ~= nil
+        or string.find(r, "meja", 1, true) ~= nil
+        or string.find(r, "stasiun", 1, true) ~= nil
+        or string.find(r, "buka", 1, true) ~= nil
+end
+
+local function invokeRepairWithFallback(kunci, useDarurat)
+    if not TempaAksiRemote then return false, "no_remote" end
+    local payload = { aksi = "perbaiki", kunci = kunci, darurat = (useDarurat == true) }
+
+    -- 1. Coba repair langsung dari jauh tanpa pindah posisi
+    local ok, res = pcall(function()
+        return TempaAksiRemote:InvokeServer(payload)
+    end)
+    if ok and type(res) == "table" and res.ok then
+        return true, res
+    end
+
+    local errMsg = (type(res) == "table" and (res.alasan or res.pesan or res.reason or res.err)) or tostring(res)
+
+    -- 2. Fallback: jika server mewajibkan dekat meja Craft, teleport sebentar ke Craft lalu balik
+    if not ok or isDistanceBlockedReason(errMsg) or errMsg == "" or errMsg == "nil" then
+        local craftModel = findMyCraftStation()
+        local char = LocalPlayer.Character
+        local root = char and char:FindFirstChild("HumanoidRootPart")
+        if craftModel and root and root.Parent then
+            local stationPos = getPromptWorldPos(craftModel, findBestPrompt(craftModel))
+            if stationPos then
+                local savedCF = root.CFrame
+                local wasAnchored = root.Anchored
+                root.Anchored = true
+                instantTeleportTo(root, CFrame.new(stationPos + Vector3.new(0, 2.5, 2.5), stationPos))
+                task.wait(math.max(TELEPORT_DELAY, 0.2))
+
+                local ok2, res2 = pcall(function()
+                    return TempaAksiRemote:InvokeServer(payload)
+                end)
+
+                instantTeleportTo(root, savedCF)
+                root.Anchored = wasAnchored
+
+                if ok2 and type(res2) == "table" and res2.ok then
+                    return true, res2
+                end
+                errMsg = (type(res2) == "table" and (res2.alasan or res2.pesan or res2.reason or res2.err)) or tostring(res2)
+            end
+        end
+    end
+
+    return false, errMsg
+end
+
+local function checkAndAutoRepair(onlyJenis, forceRefresh)
+    if not _G.AlitHubAutoRepair then return false end
+    local snap = refreshTempaSnapshot(forceRefresh)
+    if not snap or type(snap.alat) ~= "table" then return false end
+
+    local now = os.clock()
+    local repairedAny = false
+    local koin = tonumber(snap.koin) or 0
+    local isPandai = (snap.pandai == true)
+
+    for _, entry in ipairs(snap.alat) do
+        local kunci = entry.kunci
+        local toolName = tostring(entry.toolName or "")
+        local lowerTN = string.lower(toolName)
+        local isPick = string.find(lowerTN, "beliung", 1, true) ~= nil
+        local isAxe = string.find(lowerTN, "kapak", 1, true) ~= nil
+        local jenisMatch = (onlyJenis == nil)
+            or (onlyJenis == "Batu" and isPick)
+            or (onlyJenis == "Pohon" and isAxe)
+
+        if kunci and (isPick or isAxe) and jenisMatch and (repairCooldown[kunci] or 0) <= now then
+            local dur = tonumber(entry.dur) or 0
+            local durMaks = tonumber(entry.durMaks) or 0
+            local pct = (durMaks > 0) and (dur / durMaks * 100) or 100
+
+            if durMaks > 0 and dur < durMaks and (dur <= 0 or pct <= REPAIR_THRESHOLD_PCT) then
+                local normKoin, normBahan = calcRepairCost(entry.repair, isPandai)
+                local darKoin = calcRepairCost(entry.darurat, isPandai)
+                local canNormal = (entry.repair ~= nil) and (koin >= normKoin) and hasRepairBahan(snap, normBahan)
+                local canDarurat = (entry.darurat ~= nil) and (koin >= darKoin)
+
+                local repaired = false
+                if canNormal then
+                    setLiveStatus("Repair Normal: " .. toolName)
+                    local okNorm, resNorm = invokeRepairWithFallback(kunci, false)
+                    if okNorm then
+                        repaired = true
+                        repairedAny = true
+                        if type(resNorm) == "table" and resNorm.state then
+                            tempaSnapshot = resNorm.state
+                        else
+                            lastSnapFetch = 0
+                        end
+                    end
+                end
+
+                -- Jika bahan kurang atau repair normal gagal -> fallback Repair Darurat (koin saja)
+                if not repaired and canDarurat then
+                    setLiveStatus("Repair Darurat: " .. toolName)
+                    local okDar, resDar = invokeRepairWithFallback(kunci, true)
+                    if okDar then
+                        repaired = true
+                        repairedAny = true
+                        if type(resDar) == "table" and resDar.state then
+                            tempaSnapshot = resDar.state
+                        else
+                            lastSnapFetch = 0
+                        end
+                    else
+                        repairCooldown[kunci] = now + 12
+                    end
+                elseif not repaired then
+                    repairCooldown[kunci] = now + 12
+                end
+
+                if repaired then
+                    snap = refreshTempaSnapshot(true) or snap
+                    koin = tonumber(snap.koin) or koin
+                    task.wait(0.15)
+                end
+            end
+        end
+    end
+
+    if repairedAny then
+        setLiveStatus("Repair Selesai!")
+    end
+    return repairedAny
+end
+
+-- Mencari tool terbaik di Character / Backpack tanpa yield
+local function findBestTool(priorityList, targetJenis)
+    local char = LocalPlayer.Character
+    local bp = LocalPlayer:FindFirstChild("Backpack")
+    if not char then return nil end
+
+    local fallbackBroken = nil
+    for _, toolName in ipairs(priorityList) do
+        local candidate = char:FindFirstChild(toolName) or (bp and bp:FindFirstChild(toolName))
+        if candidate and candidate:IsA("Tool") then
+            if not isToolBrokenInSnap(candidate) then
+                return candidate
+            elseif not fallbackBroken then
+                fallbackBroken = candidate
+            end
+        end
+    end
+
+    -- Fallback berdasarkan atribut AlatTambang + Jenis + Tier tertinggi, lalu fallback nama
+    local keyword = (targetJenis == "Batu") and "beliung" or "kapak"
+    local bestTool, bestScore = nil, -1
+    local function scanContainer(container)
+        if not container then return end
+        for _, item in ipairs(container:GetChildren()) do
+            if item:IsA("Tool") then
+                local isAttrMatch = item:GetAttribute("AlatTambang") and item:GetAttribute("Jenis") == targetJenis
+                local lowerName = string.lower(item.Name)
+                local isNameMatch = string.find(lowerName, keyword, 1, true) ~= nil
+                if isAttrMatch or isNameMatch then
+                    local score = tonumber(item:GetAttribute("Tier")) or 0
+                    if string.find(lowerName, "arwah", 1, true) then
+                        score = math.max(score, 3)
+                    elseif string.find(lowerName, "besi", 1, true) then
+                        score = math.max(score, 2)
+                    elseif string.find(lowerName, "kayu", 1, true) then
+                        score = math.max(score, 1)
+                    end
+                    if isToolBrokenInSnap(item) then
+                        score = score - 100
+                    end
+                    if score > bestScore then
+                        bestScore = score
+                        bestTool = item
+                    end
+                end
+            end
+        end
+    end
+    scanContainer(char)
+    scanContainer(bp)
+    return bestTool or fallbackBroken
+end
+
+local function equipBestTool(priorityList, targetJenis)
+    local char = LocalPlayer.Character
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    if not char or not hum then return nil end
+    local bestTool = findBestTool(priorityList, targetJenis)
+    if bestTool then
+        if bestTool.Parent ~= char then
+            hum:EquipTool(bestTool)
+            task.wait(0.05)
+        end
+        return bestTool
     end
     return nil
 end
@@ -1374,6 +1672,11 @@ task.spawn(function()
         local root = char and char:FindFirstChild("HumanoidRootPart")
         local hum = char and char:FindFirstChildOfClass("Humanoid")
 
+        -- 0. AUTO REPAIR PASSIVE CHECK (JIKA AKTIF)
+        if _G.AlitHubAutoRepair and root and hum and hum.Health > 0 then
+            checkAndAutoRepair(nil, false)
+        end
+
         -- 1. AUTO FARM SPAWNBAHAN (Target terdekat lebih dulu)
         if _G.AlitHubFarmActive and root and hum and hum.Health > 0 then
             if #SelectedTargets == 0 then
@@ -1471,6 +1774,10 @@ task.spawn(function()
                     end
 
                     if bestNode and bestPos and bestTool and _G.AlitHubCraftActive then
+                        if _G.AlitHubAutoRepair then
+                            checkAndAutoRepair(bestJenis, true)
+                            bestTool = findBestTool(bestOrder, bestJenis) or bestTool
+                        end
                         setLiveStatus("Mining " .. bestNode.Name)
                         equipBestTool(bestOrder, bestJenis)
 
@@ -1532,6 +1839,10 @@ task.spawn(function()
 
                                 ticks = ticks + 1
                                 task.wait(0.1)
+                            end
+
+                            if _G.AlitHubAutoRepair then
+                                checkAndAutoRepair(bestJenis, true)
                             end
 
                             setLiveStatus("Craft Running")
