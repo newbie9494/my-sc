@@ -1262,23 +1262,51 @@ local function unequipAllPets(unequipDelay)
     end
 
     local deadline = os.clock() + 8
+    local retriedUnequip = false
     while State.Running and os.clock() < deadline do
-        if #getEquippedPetUUIDs() == 0 then
+        local rem = getEquippedPetUUIDs()
+        if #rem == 0 then
             return true
+        end
+        if not retriedUnequip and os.clock() > deadline - 4 then
+            retriedUnequip = true
+            for _, uuid in ipairs(rem) do
+                if not State.Running then return false end
+                PetsServiceRE:FireServer("UnequipPet", uuid)
+                task.wait(0.08)
+            end
         end
         task.wait(0.12)
     end
     return #getEquippedPetUUIDs() == 0
 end
 
-local function areAllTeamPetsSpawned(targetUUIDs)
+local function areAllTeamPetsEquippedInData(targetUUIDs)
     local equipped = getEquippedPetUUIDs()
-    local petsPhysical = workspace:FindFirstChild("PetsPhysical")
     for _, uuid in ipairs(targetUUIDs) do
         if not table.find(equipped, uuid) then
             return false
         end
-        if petsPhysical and not petsPhysical:FindFirstChild(uuid) then
+    end
+    return true
+end
+
+local function areAllTeamPetsVisuallyReady(targetUUIDs)
+    local petsPhysical = workspace:FindFirstChild("PetsPhysical")
+    if not petsPhysical then return true end
+    local foundSet = {}
+    for _, child in ipairs(petsPhysical:GetChildren()) do
+        foundSet[child.Name] = true
+        local attrUuid = child:GetAttribute("UUID")
+        if attrUuid then
+            foundSet[attrUuid] = true
+        end
+        for _, sub in ipairs(child:GetChildren()) do
+            foundSet[sub.Name] = true
+        end
+    end
+    for _, uuid in ipairs(targetUUIDs) do
+        if not foundSet[uuid] then
             return false
         end
     end
@@ -1319,36 +1347,60 @@ local function equipTeamAndWait(teamName)
         end
     end
 
-    local equipDelay = math.max(tonumber(State.TeamDelays[teamName].Equip) or 0.1, 0.05)
-    setStatus("Menurunkan " .. teamName .. " (" .. #validUUIDs .. " pet)...")
+    -- Fast path: if server data already shows this team equipped, check brief visual settle & return true
+    if not areAllTeamPetsEquippedInData(validUUIDs) then
+        local equipDelay = math.max(tonumber(State.TeamDelays[teamName].Equip) or 0.1, 0.05)
+        setStatus("Menurunkan " .. teamName .. " (" .. #validUUIDs .. " pet)...")
 
-    for i, uuid in ipairs(validUUIDs) do
-        if not State.Running then return false end
-        if not table.find(getEquippedPetUUIDs(), uuid) then
-            PetsServiceRE:FireServer("EquipPet", uuid, getPetSpawnCFrame(i))
-            task.wait(equipDelay)
-        end
-    end
-
-    setStatus("Verifikasi " .. teamName .. " turun semua...")
-    local deadline = os.clock() + 10
-    local retried = false
-    while State.Running and os.clock() < deadline do
-        if areAllTeamPetsSpawned(validUUIDs) then
-            return true
-        end
-        if not retried and os.clock() > deadline - 5 then
-            retried = true
-            for i, uuid in ipairs(validUUIDs) do
-                if not table.find(getEquippedPetUUIDs(), uuid) then
-                    PetsServiceRE:FireServer("EquipPet", uuid, getPetSpawnCFrame(i))
-                    task.wait(0.08)
-                end
+        for i, uuid in ipairs(validUUIDs) do
+            if not State.Running then return false end
+            if not table.find(getEquippedPetUUIDs(), uuid) then
+                PetsServiceRE:FireServer("EquipPet", uuid, getPetSpawnCFrame(i))
+                task.wait(equipDelay)
             end
         end
-        task.wait(0.12)
+
+        setStatus("Verifikasi " .. teamName .. " turun semua...")
+        local dataDeadline = os.clock() + 8
+        local retried = false
+        while State.Running and os.clock() < dataDeadline do
+            if areAllTeamPetsEquippedInData(validUUIDs) then
+                break
+            end
+            if not retried and os.clock() > dataDeadline - 4.5 then
+                retried = true
+                for i, uuid in ipairs(validUUIDs) do
+                    if not table.find(getEquippedPetUUIDs(), uuid) then
+                        PetsServiceRE:FireServer("EquipPet", uuid, getPetSpawnCFrame(i))
+                        task.wait(0.08)
+                    end
+                end
+            end
+            task.wait(0.12)
+        end
     end
-    return areAllTeamPetsSpawned(validUUIDs)
+
+    if not areAllTeamPetsEquippedInData(validUUIDs) then
+        -- Retry missing ones cleanly once more; proceed if at least partial team is down instead of deadlocking
+        for i, uuid in ipairs(validUUIDs) do
+            if not State.Running then return false end
+            if not table.find(getEquippedPetUUIDs(), uuid) then
+                PetsServiceRE:FireServer("EquipPet", uuid, getPetSpawnCFrame(i))
+                task.wait(0.1)
+            end
+        end
+        task.wait(0.8)
+    end
+
+    -- Wait briefly for PetMover models in PetsPhysical (proceed anyway after 1.5s in Low Performance Mode)
+    local visualDeadline = os.clock() + 1.5
+    while State.Running and os.clock() < visualDeadline do
+        if areAllTeamPetsVisuallyReady(validUUIDs) then
+            break
+        end
+        task.wait(0.1)
+    end
+    return true
 end
 
 -- Fix: Fast remote egg placement from afar (NO teleport/walking, rapid burst, configurable formation)
@@ -1819,6 +1871,9 @@ end
 --// UI Construction Helpers
 local function create(className, props, children)
     local inst = Instance.new(className)
+    if className == "ScrollingFrame" or className == "TextButton" or className == "TextBox" then
+        inst.Active = true
+    end
     for k, v in pairs(props or {}) do
         inst[k] = v
     end
@@ -1895,12 +1950,15 @@ local ScreenGui = create("ScreenGui", {
     Parent = GuiParent,
 })
 
---// Floating Cool "R" Logo Button
-local FloatingBtn = create("Frame", {
+--// Floating Cool "R" Logo Button (TextButton so touches/drags never rotate camera)
+local FloatingBtn = create("TextButton", {
     Name = "FloatingRButton",
     Size = UDim2.fromOffset(56, 56),
     Position = UDim2.new(0, 24, 0.5, -28),
     BackgroundColor3 = Color3.fromRGB(20, 20, 26),
+    Text = "",
+    AutoButtonColor = false,
+    Active = true,
     ZIndex = 50,
     Parent = ScreenGui,
 })
@@ -1964,10 +2022,54 @@ local MainFrame = create("Frame", {
     Position = UDim2.new(0.5, -HUB_W / 2, 0.5, -HUB_H / 2),
     BackgroundColor3 = THEME.BgMain,
     ClipsDescendants = true,
+    Active = true,
     Parent = ScreenGui,
 })
 addCorner(MainFrame, 12)
 addStroke(MainFrame, THEME.Border, 1.5, 0)
+
+-- Full-size InputSink GuiButton so clicking/dragging/scrolling inside panel never moves game camera
+local InputSink = create("TextButton", {
+    Name = "InputSink",
+    Size = UDim2.fromScale(1, 1),
+    BackgroundTransparency = 1,
+    Text = "",
+    AutoButtonColor = false,
+    Active = true,
+    Selectable = false,
+    ZIndex = 1,
+    Parent = MainFrame,
+})
+
+-- Lock camera zoom when hovering over MainFrame so scrolling lists never zooms camera
+local savedMinZoom, savedMaxZoom = nil, nil
+local function unlockCameraZoom()
+    if savedMinZoom ~= nil then
+        pcall(function()
+            LocalPlayer.CameraMinZoomDistance = savedMinZoom
+            LocalPlayer.CameraMaxZoomDistance = savedMaxZoom
+        end)
+        savedMinZoom = nil
+        savedMaxZoom = nil
+    end
+end
+
+MainFrame.MouseEnter:Connect(function()
+    if savedMinZoom == nil then
+        pcall(function()
+            local cam = workspace.CurrentCamera
+            local head = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("Head")
+            savedMinZoom = LocalPlayer.CameraMinZoomDistance
+            savedMaxZoom = LocalPlayer.CameraMaxZoomDistance
+            if cam and head then
+                local dist = math.clamp((cam.CFrame.Position - head.Position).Magnitude, savedMinZoom, savedMaxZoom)
+                LocalPlayer.CameraMinZoomDistance = dist
+                LocalPlayer.CameraMaxZoomDistance = dist
+            end
+        end)
+    end
+end)
+MainFrame.MouseLeave:Connect(unlockCameraZoom)
 
 local UIScale = create("UIScale", { Scale = 1, Parent = MainFrame })
 local function updateResponsiveScale()
@@ -1984,6 +2086,9 @@ end
 local function toggleHub()
     State.Open = not State.Open
     MainFrame.Visible = State.Open
+    if not State.Open then
+        unlockCameraZoom()
+    end
     TweenService:Create(floatingStroke, TweenInfo.new(0.2), {
         Transparency = State.Open and 0.1 or 0.45
     }):Play()
@@ -1992,10 +2097,14 @@ end
 makeDraggable(FloatingBtn, FloatingBtn, toggleHub)
 
 --// Top Header Bar
-local Header = create("Frame", {
+local Header = create("TextButton", {
     Name = "Header",
     Size = UDim2.new(1, 0, 0, 38),
     BackgroundColor3 = Color3.fromRGB(14, 14, 18),
+    Text = "",
+    AutoButtonColor = false,
+    Active = true,
+    ZIndex = 2,
     Parent = MainFrame,
 })
 create("Frame", {
@@ -2064,20 +2173,27 @@ local Body = create("Frame", {
     Size = UDim2.new(1, 0, 1, -38),
     Position = UDim2.fromOffset(0, 38),
     BackgroundTransparency = 1,
+    Active = true,
+    ZIndex = 2,
     Parent = MainFrame,
 })
 
 local Sidebar = create("Frame", {
     Size = UDim2.new(0, 118, 1, 0),
     BackgroundColor3 = THEME.BgSidebar,
+    Active = true,
+    ZIndex = 2,
     Parent = Body,
 })
+-- Place 1px divider directly inside Body so Sidebar's UIListLayout never pushes tabs off-screen!
 create("Frame", {
+    Name = "SidebarDivider",
     Size = UDim2.new(0, 1, 1, 0),
-    Position = UDim2.new(1, -1, 0, 0),
+    Position = UDim2.fromOffset(118, 0),
     BackgroundColor3 = THEME.Border,
     BorderSizePixel = 0,
-    Parent = Sidebar,
+    ZIndex = 3,
+    Parent = Body,
 })
 create("UIListLayout", {
     Padding = UDim.new(0, 6),
@@ -2091,6 +2207,8 @@ local ContentArea = create("Frame", {
     Size = UDim2.new(1, -118, 1, 0),
     Position = UDim2.fromOffset(118, 0),
     BackgroundTransparency = 1,
+    Active = true,
+    ZIndex = 2,
     Parent = Body,
 })
 
@@ -4032,6 +4150,7 @@ do
     addCorner(destroyBtn, 6)
     destroyBtn.MouseButton1Click:Connect(function()
         stopAutoHatch()
+        unlockCameraZoom()
         State.Config.EspEnabled = false
         clearAllEggESPs()
         if ReadyEggConn then
