@@ -598,7 +598,27 @@ local function getFarmRoot()
     local ok, farm = pcall(function()
         return GetFarm(LocalPlayer)
     end)
-    if ok and farm then return farm end
+    if ok and farm and farm:IsDescendantOf(workspace) then
+        local imp = farm:FindFirstChild("Important")
+        local dataFolder = imp and imp:FindFirstChild("Data")
+        local ownerVal = dataFolder and dataFolder:FindFirstChild("Owner")
+        if ownerVal and ownerVal.Value == LocalPlayer.Name then
+            return farm
+        end
+    end
+    local farmsFolder = workspace:FindFirstChild("Farm")
+    if farmsFolder then
+        for _, child in ipairs(farmsFolder:GetChildren()) do
+            if not child:GetAttribute("CommunityGarden") then
+                local imp = child:FindFirstChild("Important")
+                local dataFolder = imp and imp:FindFirstChild("Data")
+                local ownerVal = dataFolder and dataFolder:FindFirstChild("Owner")
+                if ownerVal and ownerVal.Value == LocalPlayer.Name then
+                    return child
+                end
+            end
+        end
+    end
     return nil
 end
 
@@ -662,7 +682,7 @@ local function getOrderedPlantParts(farm, plotSide)
 
     local spawnPt = farm:FindFirstChild("Spawn_Point")
     for _, child in ipairs(plantLocs:GetChildren()) do
-        if child:IsA("BasePart") then
+        if child:IsA("BasePart") and child.Name == "Can_Plant" then
             local side = child:GetAttribute("Side")
             if not side and spawnPt and spawnPt:IsA("BasePart") then
                 local dot = (child.Position - spawnPt.Position):Dot(spawnPt.CFrame.RightVector)
@@ -688,6 +708,19 @@ local function getOrderedPlantParts(farm, plotSide)
     return selected
 end
 
+-- Raycast strictly onto the exact owned Can_Plant part so eggs never land outside valid soil
+local function snapWorldPosToCanPlant(part, worldX, worldZ)
+    local rayParams = RaycastParams.new()
+    rayParams.FilterType = Enum.RaycastFilterType.Include
+    rayParams.FilterDescendantsInstances = { part }
+    local origin = Vector3.new(worldX, part.Position.Y + 8, worldZ)
+    local result = workspace:Raycast(origin, Vector3.new(0, -16, 0), rayParams)
+    if result and result.Instance == part then
+        return CFrame.new(result.Position)
+    end
+    return nil
+end
+
 local function buildConfiguredEggSlots(farm, desiredTotal)
     local slots = {}
     if not farm then return slots end
@@ -696,16 +729,26 @@ local function buildConfiguredEggSlots(farm, desiredTotal)
     if #parts == 0 then return slots end
 
     local STEP = math.clamp(tonumber(layout.Spacing) or 5.0, 3.0, 12.0)
-    local MARGIN = 2.2
+    local MARGIN = 2.5
     local perRow = math.clamp(math.floor(tonumber(layout.PerRow) or 5), 1, 15)
     local offsetX = tonumber(layout.OffsetX) or 0
     local offsetZ = tonumber(layout.OffsetZ) or 0
     local pattern = layout.Pattern or "Diamond"
 
+    local function pushLocalPoint(part, lx, lz, halfX, halfZ)
+        if math.abs(lx) > halfX + 0.05 or math.abs(lz) > halfZ + 0.05 then
+            return
+        end
+        local worldPos = (part.CFrame * CFrame.new(lx, 0, lz)).Position
+        local snappedCF = snapWorldPosToCanPlant(part, worldPos.X, worldPos.Z)
+        if snappedCF then
+            table.insert(slots, snappedCF)
+        end
+    end
+
     for _, part in ipairs(parts) do
-        local surfaceY = part.Position.Y + (part.Size.Y * 0.5) + 0.025
-        local halfX = part.Size.X * 0.5 - MARGIN
-        local halfZ = part.Size.Z * 0.5 - MARGIN
+        local halfX = math.max(1, part.Size.X * 0.5 - MARGIN)
+        local halfZ = math.max(1, part.Size.Z * 0.5 - MARGIN)
 
         if pattern == "Diamond" then
             local maxCol = math.floor(halfX / STEP)
@@ -715,7 +758,7 @@ local function buildConfiguredEggSlots(farm, desiredTotal)
                 for col = -maxCol, maxCol do
                     local lx = offsetX + col * STEP
                     local lz = offsetZ + row * STEP
-                    if math.abs(lx) <= halfX + 0.1 and math.abs(lz) <= halfZ + 0.1 then
+                    if math.abs(lx) <= halfX + 0.05 and math.abs(lz) <= halfZ + 0.05 then
                         table.insert(candidates, {
                             lx = lx,
                             lz = lz,
@@ -740,8 +783,7 @@ local function buildConfiguredEggSlots(farm, desiredTotal)
                 return a.col < b.col
             end)
             for _, pt in ipairs(candidates) do
-                local worldPos = (part.CFrame * CFrame.new(pt.lx, 0, pt.lz)).Position
-                table.insert(slots, CFrame.new(worldPos.X, surfaceY, worldPos.Z))
+                pushLocalPoint(part, pt.lx, pt.lz, halfX, halfZ)
             end
 
         elseif pattern == "CenterGrid" then
@@ -754,35 +796,30 @@ local function buildConfiguredEggSlots(farm, desiredTotal)
             local startZ = offsetZ - ((numRows - 1) * STEP * 0.5)
             for r = 0, numRows - 1 do
                 local lz = startZ + r * STEP
-                if math.abs(lz) <= halfZ + 0.1 then
+                if math.abs(lz) <= halfZ + 0.05 then
                     local remainingInBatch = totalNeeded - (r * cols)
                     local rowCount = math.clamp(remainingInBatch, 1, cols)
                     local startX = offsetX - ((rowCount - 1) * STEP * 0.5)
                     for c = 0, rowCount - 1 do
                         local lx = startX + c * STEP
-                        if math.abs(lx) <= halfX + 0.1 then
-                            local worldPos = (part.CFrame * CFrame.new(lx, 0, lz)).Position
-                            table.insert(slots, CFrame.new(worldPos.X, surfaceY, worldPos.Z))
-                        end
+                        pushLocalPoint(part, lx, lz, halfX, halfZ)
                     end
                 end
             end
-            -- Fill extra overflow grid positions in case some slots were blocked by plants
+            -- Fill extra overflow Can_Plant positions if center rows had plants/obstacles
             local lx = -halfX
             while lx <= halfX + 0.05 do
                 local lz = -halfZ
                 while lz <= halfZ + 0.05 do
-                    local worldPos = (part.CFrame * CFrame.new(lx, 0, lz)).Position
-                    table.insert(slots, CFrame.new(worldPos.X, surfaceY, worldPos.Z))
+                    pushLocalPoint(part, lx, lz, halfX, halfZ)
                     lz += STEP
                 end
                 lx += STEP
             end
 
         else
-            -- "StraightLine": straight vertical line(s) from center offset
+            -- "StraightLine": straight vertical line(s) from center offset inside Can_Plant
             local startX = math.clamp(offsetX, -halfX, halfX)
-            local lx = startX
             local colOffset = 0
             while colOffset <= halfX * 2 do
                 local tryXList = (colOffset == 0) and { startX } or { startX + colOffset, startX - colOffset }
@@ -790,15 +827,12 @@ local function buildConfiguredEggSlots(farm, desiredTotal)
                     if math.abs(tryX) <= halfX + 0.05 then
                         local lz = math.clamp(offsetZ - halfZ * 0.6, -halfZ, halfZ)
                         while lz <= halfZ + 0.05 do
-                            local worldPos = (part.CFrame * CFrame.new(tryX, 0, lz)).Position
-                            table.insert(slots, CFrame.new(worldPos.X, surfaceY, worldPos.Z))
+                            pushLocalPoint(part, tryX, lz, halfX, halfZ)
                             lz += STEP
                         end
                     end
                 end
                 colOffset += STEP
-                lx = startX + colOffset
-                if lx > halfX + halfX * 2 then break end
             end
         end
     end
@@ -831,12 +865,16 @@ local function isSpotOccupied(worldPos, existingEggs, plannedPositions, failedPo
 
     if checkPlants and farm then
         local important = farm:FindFirstChild("Important")
-        local objPhys = important and important:FindFirstChild("Objects_Physical")
-        if objPhys then
-            for _, obj in ipairs(objPhys:GetChildren()) do
-                local okPos, objPos = pcall(function() return obj:GetPivot().Position end)
-                if okPos and (Vector2.new(objPos.X, objPos.Z) - p2).Magnitude < 3.4 then
-                    return true
+        if important then
+            for _, folderName in ipairs({ "Objects_Physical", "Plants_Physical", "Cosmetic_Physical" }) do
+                local folder = important:FindFirstChild(folderName)
+                if folder then
+                    for _, obj in ipairs(folder:GetChildren()) do
+                        local okPos, objPos = pcall(function() return obj:GetPivot().Position end)
+                        if okPos and (Vector2.new(objPos.X, objPos.Z) - p2).Magnitude < 3.4 then
+                            return true
+                        end
+                    end
                 end
             end
         end
@@ -1403,15 +1441,64 @@ local function equipTeamAndWait(teamName)
     return true
 end
 
--- Fix: Fast remote egg placement from afar (NO teleport/walking, rapid burst, configurable formation)
-local function placeEggsStep()
-    if not State.Config.AutoPlaceEggs then return end
+-- Ensure we are holding the exact Egg tool (re-equips if interrupted by newly hatched pet tool!)
+local function ensureEggToolEquipped(char, humanoid, eggName)
+    if not char or not humanoid then return nil end
+
+    local held = char:FindFirstChildOfClass("Tool")
+    if held then
+        local isTargetEgg = (held:GetAttribute(InventoryServiceEnums.ITEM_TYPE) == ItemTypeEnums.PetEgg)
+            and (held:GetAttribute(InventoryServiceEnums.EggName) == eggName)
+            and ((tonumber(held:GetAttribute(InventoryServiceEnums.Uses)) or 1) > 0)
+        if isTargetEgg then
+            return held
+        end
+        -- Another tool (e.g., hatched Pet!) interrupted placement -> unequip it immediately
+        pcall(function() humanoid:UnequipTools() end)
+        task.wait(0.06)
+    end
+
+    local eggTool = findEggTool(eggName)
+    if not eggTool then
+        return nil
+    end
+
+    pcall(function() humanoid:EquipTool(eggTool) end)
+    local deadline = os.clock() + 0.65
+    while eggTool.Parent ~= char and os.clock() < deadline do
+        task.wait(0.04)
+    end
+    if eggTool.Parent == char then
+        return eggTool
+    end
+    return nil
+end
+
+-- Resilient remote egg placement on owned Can_Plant (retries until MaxEggs reached or eggs run out)
+local isManualPlacing = false
+local function placeEggsStep(forceManual)
+    if not forceManual and not State.Config.AutoPlaceEggs then return end
+    local function canContinue()
+        return forceManual or State.Running
+    end
+
+    local farm = getFarmRoot()
+    if not farm then
+        setStatus("Farm milikmu tidak ditemukan!")
+        return
+    end
+
     local farmLimit = getMaxEggsLimit()
     local desired = tonumber(State.Config.MaxEggs) or 3
     local maxTarget = math.min(desired, farmLimit)
 
     local placedAll = getMyPlacedEggs()
-    if #placedAll >= maxTarget then return end
+    if #placedAll >= maxTarget then
+        if forceManual then
+            setStatus(string.format("Telur sudah penuh (%d/%d)!", #placedAll, maxTarget))
+        end
+        return
+    end
 
     local char = LocalPlayer.Character
     local humanoid = char and char:FindFirstChildOfClass("Humanoid")
@@ -1425,14 +1512,15 @@ local function placeEggsStep()
     local placeDelay = tonumber(State.Config.EggLayout.PlaceDelay) or 0.03
     local failedPositions = {}
     local pass = 0
+    local maxPasses = 12
 
-    while State.Running and pass < 4 do
+    while canContinue() and pass < maxPasses do
         pass += 1
         local currentEggs = getMyPlacedEggs()
         local needed = maxTarget - #currentEggs
         if needed <= 0 then break end
 
-        local eggTool = findEggTool(State.Config.SelectedEgg)
+        local eggTool = ensureEggToolEquipped(char, humanoid, State.Config.SelectedEgg)
         if not eggTool then
             setStatus("Telur habis di tas: " .. State.Config.SelectedEgg)
             break
@@ -1440,28 +1528,29 @@ local function placeEggsStep()
 
         local batchCFs = selectBatchPlacementCFrames(needed, currentEggs, failedPositions)
         if #batchCFs == 0 then
-            setStatus("Tidak ada slot posisi telur tersisa!")
+            setStatus("Semua slot Can_Plant penuh/terhalang!")
             break
         end
 
-        setStatus(string.format("Memasang %d %s cepat dari jauh...", #batchCFs, State.Config.SelectedEgg))
-        if eggTool.Parent ~= char then
-            humanoid:EquipTool(eggTool)
-            task.wait(0.06)
-        end
+        setStatus(string.format("Memasang %s (%d/%d | Percobaan %d)...", State.Config.SelectedEgg, #currentEggs, maxTarget, pass))
 
-        local sentPositions = {}
+        local sentShots = {}
         for _, placeCF in ipairs(batchCFs) do
-            if not State.Running then break end
-            if eggTool.Parent ~= char then
-                eggTool = findEggTool(State.Config.SelectedEgg)
-                if not eggTool then break end
-                humanoid:EquipTool(eggTool)
-                task.wait(0.05)
+            if not canContinue() then break end
+
+            local activeTool = ensureEggToolEquipped(char, humanoid, State.Config.SelectedEgg)
+            if not activeTool then
+                break
             end
+
             activationRE:FireServer(true, placeCF)
             activationRE:FireServer(false, placeCF)
-            table.insert(sentPositions, placeCF.Position)
+
+            -- Detect immediately if a newly hatched pet or other tool stole the player's hand mid-shot
+            local postTool = char:FindFirstChildOfClass("Tool")
+            local handStolen = (postTool ~= activeTool)
+            table.insert(sentShots, { Pos = placeCF.Position, HandStolen = handStolen })
+
             if placeDelay > 0 then
                 task.wait(placeDelay)
             else
@@ -1469,26 +1558,28 @@ local function placeEggsStep()
             end
         end
 
-        -- Single brief wait after the whole batch instead of waiting per egg
+        -- Wait briefly for server to spawn eggs on Can_Plant
         task.wait(0.45)
         local afterEggs = getMyPlacedEggs()
         if #afterEggs >= maxTarget then
             break
         end
 
-        -- Mark slots that did not spawn an egg as failed so the next pass picks different grid slots
-        for _, sPos in ipairs(sentPositions) do
-            local spawnedNearby = false
-            local s2 = Vector2.new(sPos.X, sPos.Z)
-            for _, egg in ipairs(afterEggs) do
-                local okPos, ep = pcall(function() return egg:GetPivot().Position end)
-                if okPos and (Vector2.new(ep.X, ep.Z) - s2).Magnitude < 2.8 then
-                    spawnedNearby = true
-                    break
+        -- Only blacklist spots that failed WITHOUT hand interruption
+        for _, shot in ipairs(sentShots) do
+            if not shot.HandStolen then
+                local spawnedNearby = false
+                local s2 = Vector2.new(shot.Pos.X, shot.Pos.Z)
+                for _, egg in ipairs(afterEggs) do
+                    local okPos, ep = pcall(function() return egg:GetPivot().Position end)
+                    if okPos and (Vector2.new(ep.X, ep.Z) - s2).Magnitude < 2.8 then
+                        spawnedNearby = true
+                        break
+                    end
                 end
-            end
-            if not spawnedNearby then
-                table.insert(failedPositions, sPos)
+                if not spawnedNearby then
+                    table.insert(failedPositions, shot.Pos)
+                end
             end
         end
     end
@@ -1496,6 +1587,11 @@ local function placeEggsStep()
     pcall(function()
         humanoid:UnequipTools()
     end)
+
+    local finalCount = #getMyPlacedEggs()
+    if forceManual then
+        setStatus(string.format("Place Egg Now: %d/%d telur di Can_Plant", finalCount, maxTarget))
+    end
 end
 
 local function waitEggsRemoved(eggList, timeoutSec)
@@ -1807,6 +1903,11 @@ local function startAutoHatch()
                         local curAll, curReady, curGrowing = getMyPlacedEggs()
                         if #curAll == 0 or #curGrowing == 0 then
                             break
+                        end
+                        -- Re-check egg count if placement was interrupted or an egg slot freed up
+                        local targetCap = math.min(tonumber(State.Config.MaxEggs) or 3, getMaxEggsLimit())
+                        if State.Config.AutoPlaceEggs and #curAll < targetCap and findEggTool(State.Config.SelectedEgg) then
+                            placeEggsStep()
                         end
                         local minTime = math.huge
                         for _, eg in ipairs(curGrowing) do
@@ -3229,7 +3330,7 @@ do
     addStroke(sellModeRow, THEME.Border, 1)
 
     create("TextLabel", {
-        Size = UDim2.fromOffset(70, 28),
+        Size = UDim2.fromOffset(62, 28),
         Position = UDim2.fromOffset(10, 0),
         BackgroundTransparency = 1,
         Font = Enum.Font.GothamBold,
@@ -3241,11 +3342,11 @@ do
     })
 
     local eggPosBtn = create("TextButton", {
-        Size = UDim2.fromOffset(82, 22),
-        Position = UDim2.fromOffset(86, 3),
+        Size = UDim2.fromOffset(66, 22),
+        Position = UDim2.fromOffset(76, 3),
         BackgroundColor3 = THEME.BgInput,
         Font = Enum.Font.GothamBold,
-        Text = "📍 Egg Pos",
+        Text = "📍 Pos",
         TextSize = 10,
         TextColor3 = THEME.Accent,
         Parent = sellModeRow,
@@ -3254,6 +3355,29 @@ do
     addStroke(eggPosBtn, THEME.AccentDim, 1)
     eggPosBtn.MouseButton1Click:Connect(function()
         openPosModal(false)
+    end)
+
+    local placeNowCfgBtn = create("TextButton", {
+        Size = UDim2.fromOffset(90, 22),
+        Position = UDim2.fromOffset(146, 3),
+        BackgroundColor3 = Color3.fromRGB(26, 46, 32),
+        Font = Enum.Font.GothamBold,
+        Text = "🥚 Place Now",
+        TextSize = 10,
+        TextColor3 = THEME.Green,
+        Parent = sellModeRow,
+    })
+    addCorner(placeNowCfgBtn, 6)
+    addStroke(placeNowCfgBtn, THEME.Green, 1)
+    placeNowCfgBtn.MouseButton1Click:Connect(function()
+        if isManualPlacing then return end
+        isManualPlacing = true
+        task.spawn(function()
+            pcall(function()
+                placeEggsStep(true)
+            end)
+            isManualPlacing = false
+        end)
     end)
 
     local sellAllBtn = create("TextButton", {
@@ -4101,7 +4225,7 @@ do
 
     -- Card 3: Quick Actions & Script Control
     local utilCard = create("Frame", {
-        Size = UDim2.new(1, -6, 0, 80),
+        Size = UDim2.new(1, -6, 0, 114),
         BackgroundColor3 = THEME.BgCard,
         LayoutOrder = 3,
         Parent = miscScroll,
@@ -4121,9 +4245,32 @@ do
         Parent = utilCard,
     })
 
+    local placeEggNowBtn = create("TextButton", {
+        Size = UDim2.new(0.48, -12, 0, 28),
+        Position = UDim2.fromOffset(10, 34),
+        BackgroundColor3 = Color3.fromRGB(26, 46, 32),
+        Font = Enum.Font.GothamBold,
+        Text = "🥚 Place Egg Now",
+        TextSize = 10,
+        TextColor3 = THEME.Green,
+        Parent = utilCard,
+    })
+    addCorner(placeEggNowBtn, 6)
+    addStroke(placeEggNowBtn, THEME.Green, 1)
+    placeEggNowBtn.MouseButton1Click:Connect(function()
+        if isManualPlacing then return end
+        isManualPlacing = true
+        task.spawn(function()
+            pcall(function()
+                placeEggsStep(true)
+            end)
+            isManualPlacing = false
+        end)
+    end)
+
     local hatchAllNowBtn = create("TextButton", {
         Size = UDim2.new(0.48, -12, 0, 28),
-        Position = UDim2.fromOffset(10, 36),
+        Position = UDim2.new(0.5, 2, 0, 34),
         BackgroundColor3 = THEME.BgInput,
         Font = Enum.Font.GothamBold,
         Text = "Hatch All Ready Eggs Now",
@@ -4138,8 +4285,8 @@ do
     end)
 
     local destroyBtn = create("TextButton", {
-        Size = UDim2.new(0.48, -12, 0, 28),
-        Position = UDim2.new(0.5, 2, 0, 36),
+        Size = UDim2.new(1, -20, 0, 28),
+        Position = UDim2.fromOffset(10, 70),
         BackgroundColor3 = Color3.fromRGB(65, 24, 24),
         Font = Enum.Font.GothamBold,
         Text = "Unload / Close Script UI",
