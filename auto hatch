@@ -594,30 +594,48 @@ local function getMaxEggsLimit()
     return State.Config.MaxEggs
 end
 
-local function getFarmRoot()
-    local ok, farm = pcall(function()
-        return GetFarm(LocalPlayer)
-    end)
-    if ok and farm and farm:IsDescendantOf(workspace) then
-        local imp = farm:FindFirstChild("Important")
-        local dataFolder = imp and imp:FindFirstChild("Data")
-        local ownerVal = dataFolder and dataFolder:FindFirstChild("Owner")
-        if ownerVal and ownerVal.Value == LocalPlayer.Name then
-            return farm
+-- Verifikasi bahwa garden benar-benar milik LocalPlayer
+-- berdasarkan Important > Data > Owner (ValueObject username atau Attribute "Owner")
+local function isFarmOwned(farm)
+    if not farm or not farm:IsDescendantOf(workspace) then
+        return false
+    end
+    local imp = farm:FindFirstChild("Important")
+    local dataFolder = imp and imp:FindFirstChild("Data")
+    if not dataFolder then
+        return false
+    end
+    local ownerVal = dataFolder:FindFirstChild("Owner")
+    if ownerVal then
+        local v = ownerVal.Value
+        if type(v) == "string" and v ~= "" then
+            return v == LocalPlayer.Name
         end
     end
+    -- Fallback: coba baca sebagai Attribute "Owner"
+    local attrOwner = farm:GetAttribute("Owner")
+    if type(attrOwner) == "string" and attrOwner ~= "" then
+        return attrOwner == LocalPlayer.Name
+    end
+    return false
+end
+
+local function getFarmRoot()
+    -- Prioritaskan scan langsung di workspace.Farm agar tidak salah ambil garden orang lain
     local farmsFolder = workspace:FindFirstChild("Farm")
     if farmsFolder then
         for _, child in ipairs(farmsFolder:GetChildren()) do
-            if not child:GetAttribute("CommunityGarden") then
-                local imp = child:FindFirstChild("Important")
-                local dataFolder = imp and imp:FindFirstChild("Data")
-                local ownerVal = dataFolder and dataFolder:FindFirstChild("Owner")
-                if ownerVal and ownerVal.Value == LocalPlayer.Name then
-                    return child
-                end
+            if not child:GetAttribute("CommunityGarden") and isFarmOwned(child) then
+                return child
             end
         end
+    end
+    -- Fallback: coba module GetFarm, tapi tetap verifikasi owner
+    local ok, farm = pcall(function()
+        return GetFarm(LocalPlayer)
+    end)
+    if ok and farm and farm:IsDescendantOf(workspace) and isFarmOwned(farm) then
+        return farm
     end
     return nil
 end
@@ -1205,13 +1223,14 @@ end
 
 --// Rejoin Server Function
 local function rejoinServer()
-    pcall(function()
-        if game.JobId and game.JobId ~= "" then
-            TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, LocalPlayer)
-        else
-            TeleportService:Teleport(game.PlaceId, LocalPlayer)
-        end
+    local ok, err = pcall(function()
+        -- Rejoin ke server game baru/acak. Jangan pakai game.JobId lama
+        -- karena itu coba masuk kembali ke server yang sama tempat pemain masih ada.
+        TeleportService:Teleport(game.PlaceId, LocalPlayer)
     end)
+    if not ok then
+        setStatus("Rejoin gagal: " .. tostring(err))
+    end
 end
 
 GuiService.ErrorMessageChanged:Connect(function()
@@ -1485,6 +1504,10 @@ local function placeEggsStep(forceManual)
     local farm = getFarmRoot()
     if not farm then
         setStatus("Farm milikmu tidak ditemukan!")
+        return
+    end
+    if not isFarmOwned(farm) then
+        setStatus("Garden terdeteksi BUKAN milikmu! Penempatan telur dibatalkan.")
         return
     end
 
