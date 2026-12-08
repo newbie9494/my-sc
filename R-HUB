@@ -1,7 +1,2233 @@
-local tool = findBestTool(toolOrder, jenis)
-if tool then
-local dist = (nodePos - root.Position).Magnitude
-                                        local score = dist + ((prompt and prompt.Enabled) and 0 or 5
+-- [[ R-HUB - TELEPORT INSTAN + CRAFT FARM (BahanCraft) + RESTOCK & PIG FARM + REJOIN ]]
+if not game:IsLoaded() then game.Loaded:Wait() end
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local TeleportService = game:GetService("TeleportService")
+local LocalPlayer = Players.LocalPlayer
+local PlayerGui = LocalPlayer:WaitForChild("PlayerGui", 10)
+
+if PlayerGui:FindFirstChild("AlitHubUI") then PlayerGui.AlitHubUI:Destroy() end
+if PlayerGui:FindFirstChild("RHubUI") then PlayerGui.RHubUI:Destroy() end
+
+_G.AlitHubFarmActive = false
+_G.AlitHubCraftActive = false
+_G.AlitHubAutoCraftActive = false
+_G.AlitHubRestockActive = false
+_G.AlitHubPigActive = false
+_G.AlitHubAutoRepair = false
+local sessionToken = {}
+_G.RHubSessionToken = sessionToken
+task.wait(0.1)
+
+local TARGET_MAPPING = {
+    ["Dupa"] = "Spawn_Dupa",
+    ["Gagak"] = "Spawn_Gagak",
+    ["Jamur Kuburan"] = "Spawn_JamurKuburan",
+    ["Kemenyan"] = "Spawn_Kemenyan",
+    ["Kepiting Sungai"] = "Spawn_KepitingSungai",
+    ["Melati"] = "Spawn_Melati"
+}
+
+local CRAFT_MAPPING = {
+    ["Batu Besar"] = "BatuBesar",
+    ["Batu Sedang"] = "BatuSedang",
+    ["Batu Kecil"] = "BatuKecil",
+    ["Pohon Besar"] = "PohonBesar",
+    ["Pohon Sedang"] = "PohonSedang",
+    ["Pohon Kecil"] = "PohonKecil"
+}
+
+-- Prioritas kualitas tool tertinggi ke terendah (Arwah -> Besi -> Kayu)
+local PICKAXE_ORDER = {"BeliungArwahL", "BeliungArwah", "BeliungBesi", "BeliungKayu"}
+local AXE_ORDER = {"KapakArwahL", "KapakArwah", "KapakBesi", "KapakKayu"}
+
+local RESTOCK_MAPPING = {
+    ["Kopi Kemenyan"] = "KopiKemenyan",
+    ["Pisang Raja Rebus"] = "PisangRajaRebus",
+    ["Sate Gagak"] = "SateGagak",
+    ["Kepiting Sungai"] = "KepitingSungai",
+    ["Tumis Kamboja"] = "TumisKamboja",
+    ["Babi Guling"] = "BabiGuling",
+    ["Dupa"] = "Dupa",
+    ["Apel"] = "Apel",
+    ["Jamur"] = "Jamur",
+    ["Melati"] = "Melati",
+    ["Cabai"] = "Cabai",
+    ["Telur"] = "Telur",
+    ["Terong"] = "Terong",
+    ["aKubis"] = "aKubis",
+    ["Kentang"] = "Kentang",
+    ["Paprika"] = "Paprika",
+    ["Jagung"] = "Jagung",
+    ["Ayam Potong"] = "AyamPotong",
+    ["Susu"] = "Susu",
+    ["Jeruk"] = "Jeruk"
+}
+
+local FEED_MAPPING = {
+    ["Jamur Rebus"] = "JamurRebus",
+    ["Pisang Raja Rebus"] = "PisangRajaRebus"
+}
+
+local AUTO_CRAFT_RECIPES = {
+    { id = "PapanKayu",  nama = "Papan Kayu",   stasiun = "Meja",   jenis = "olah",  bahan = { Kayu = 6 },               maksBatch = 100, defaultBatch = 10, desc = "6 Kayu" },
+    { id = "BatuAsah",   nama = "Batu Asah",    stasiun = "Meja",   jenis = "olah",  bahan = { Batu = 10 },              maksBatch = 100, defaultBatch = 10, desc = "10 Batu" },
+    { id = "BatangBesi", nama = "Batang Besi",  stasiun = "Tungku", jenis = "lebur", bahan = { BijiBesi = 5, Kayu = 4 }, maksBatch = 50,  defaultBatch = 10, desc = "5 BijiBesi + 4 Kayu" },
+    { id = "BatangArwah",nama = "Batang Arwah", stasiun = "Tungku", jenis = "lebur", bahan = { BatangBesi = 2 },         serpihan = 50,  maksBatch = 10, defaultBatch = 5,  desc = "2 B.Besi + 50 Serpihan" },
+    { id = "BatuTempaE", nama = "Batu Tempa E", stasiun = "Tungku", jenis = "lebur", bahan = {},                         serpihan = 20,  pusaka = "KerisBerkarat",    maksBatch = 5, defaultBatch = 1, desc = "20 Serpihan + Keris" },
+    { id = "BatuTempaC", nama = "Batu Tempa C", stasiun = "Tungku", jenis = "lebur", bahan = {},                         serpihan = 60,  pusaka = "BonekaJelangkung", maksBatch = 5, defaultBatch = 1, desc = "60 Serpihan + Boneka" },
+    { id = "BatuTempaB", nama = "Batu Tempa B", stasiun = "Tungku", jenis = "lebur", bahan = {},                         serpihan = 100, pusaka = "LenteraArwah",     maksBatch = 5, defaultBatch = 1, desc = "100 Serpihan + Lentera" },
+    { id = "BatuTempaA", nama = "Batu Tempa A", stasiun = "Tungku", jenis = "lebur", bahan = {},                         serpihan = 150, pusaka = "CincinKuntilanak", maksBatch = 5, defaultBatch = 1, desc = "150 Serpihan + Cincin" },
+}
+local AUTO_CRAFT_BY_ID = {}
+local CraftBatches = {}
+for _, r in ipairs(AUTO_CRAFT_RECIPES) do
+    AUTO_CRAFT_BY_ID[r.id] = r
+    CraftBatches[r.id] = r.defaultBatch
+end
+
+local SelectedTargets, SelectedCraft, SelectedAutoCraft, SelectedRestock, SelectedFeed = {}, {}, {}, {}, {}
+local TELEPORT_DELAY = 0.2
+local MASA_TUNGGU = 2.5
+local REPAIR_THRESHOLD_PCT = 25
+local liveStatusText = "Idle"
+
+-- [[ DETEKSI REMOTE TambangFx & Tempa VIA ATRIBUT LID (TANPA require RemoteRegistry) ]]
+local TambangFxRemote = nil
+local TempaAksiRemote = nil
+local TempaStateRemote = nil
+local tempaSnapshot = nil
+local lastSnapFetch = 0
+local repairCooldown = {}
+local autoCraftCooldown = {}
+local serverAutoSwinging = false
+local lastTumbangNodeId = nil
+
+local function hookTambangFx(remote)
+    if not remote or remote == TambangFxRemote then return end
+    TambangFxRemote = remote
+    remote.OnClientEvent:Connect(function(args)
+        if _G.RHubSessionToken ~= sessionToken or type(args) ~= "table" then return end
+        if args.fx == "auto" and args.pemukulId == LocalPlayer.UserId then
+            serverAutoSwinging = (args.aktif == true)
+        elseif args.fx == "tumbang" and args.nodeId ~= nil then
+            lastTumbangNodeId = args.nodeId
+        end
+    end)
+end
+
+local function hookTempaState(remote)
+    if not remote or remote == TempaStateRemote then return end
+    TempaStateRemote = remote
+    remote.OnClientEvent:Connect(function(snap)
+        if _G.RHubSessionToken ~= sessionToken or type(snap) ~= "table" then return end
+        tempaSnapshot = snap
+        lastSnapFetch = os.clock()
+    end)
+end
+
+local function findTambangFx()
+    if TambangFxRemote and TambangFxRemote.Parent then
+        return TambangFxRemote
+    end
+    for _, desc in ipairs(ReplicatedStorage:GetDescendants()) do
+        if desc:IsA("RemoteEvent") and desc:GetAttribute("LID") == "TambangFx" then
+            hookTambangFx(desc)
+            return desc
+        end
+    end
+    return nil
+end
+
+local function findTempaRemotes()
+    if not (TempaAksiRemote and TempaAksiRemote.Parent) then TempaAksiRemote = nil end
+    if not (TempaStateRemote and TempaStateRemote.Parent) then TempaStateRemote = nil end
+    if TempaAksiRemote and TempaStateRemote then return end
+    for _, desc in ipairs(ReplicatedStorage:GetDescendants()) do
+        local lid = desc:GetAttribute("LID")
+        if lid == "TempaAksi" and desc:IsA("RemoteFunction") then
+            TempaAksiRemote = desc
+        elseif lid == "TempaState" and desc:IsA("RemoteEvent") then
+            hookTempaState(desc)
+        end
+    end
+end
+
+findTambangFx()
+ReplicatedStorage.DescendantAdded:Connect(function(desc)
+    if _G.RHubSessionToken ~= sessionToken then return end
+    local lid = desc:GetAttribute("LID")
+    if lid == "TambangFx" and desc:IsA("RemoteEvent") then
+        hookTambangFx(desc)
+    elseif lid == "TempaState" and desc:IsA("RemoteEvent") and (_G.AlitHubAutoRepair or _G.AlitHubAutoCraftActive) then
+        hookTempaState(desc)
+    end
+end)
+
+-- [[ PALET TEMA R-HUB ]]
+local THEME = {
+    BgMain      = Color3.fromRGB(12, 12, 14),
+    BgCard      = Color3.fromRGB(22, 22, 26),
+    BgInput     = Color3.fromRGB(18, 18, 22),
+    BorderGold  = Color3.fromRGB(175, 138, 32),
+    Gold        = Color3.fromRGB(255, 204, 20),
+    GoldItem    = Color3.fromRGB(255, 198, 12),
+    Divider     = Color3.fromRGB(38, 38, 45),
+    StrokeMuted = Color3.fromRGB(52, 52, 60),
+    TextWhite   = Color3.fromRGB(235, 235, 240),
+    TextMuted   = Color3.fromRGB(165, 165, 175),
+    TextDark    = Color3.fromRGB(18, 18, 20),
+    Red         = Color3.fromRGB(220, 70, 75),
+}
+
+local function addStroke(parent, color, thickness)
+    local ok, s = pcall(function()
+        local stroke = Instance.new("UIStroke")
+        stroke.Color = color
+        stroke.Thickness = thickness or 1
+        pcall(function()
+            stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+        end)
+        stroke.Parent = parent
+        return stroke
+    end)
+    return ok and s or nil
+end
+
+local function addCorner(parent, radius)
+    local c = Instance.new("UICorner")
+    c.CornerRadius = UDim.new(0, radius or 8)
+    c.Parent = parent
+    return c
+end
+
+local function clearTable(t)
+    for i = #t, 1, -1 do
+        t[i] = nil
+    end
+end
+
+-- [[ UI R-HUB ]]
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "RHubUI"
+ScreenGui.Parent = PlayerGui
+ScreenGui.ResetOnSpawn = false
+ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+ScreenGui.DisplayOrder = 2147483647
+
+local WINDOW_W, WINDOW_H = 540, 345
+local MainFrame = Instance.new("Frame")
+MainFrame.Name = "MainFrame"
+MainFrame.Parent = ScreenGui
+MainFrame.BackgroundColor3 = THEME.BgMain
+MainFrame.Size = UDim2.new(0, WINDOW_W, 0, WINDOW_H)
+MainFrame.Position = UDim2.new(0.5, -WINDOW_W / 2, 0.5, -WINDOW_H / 2)
+MainFrame.BorderSizePixel = 0
+MainFrame.ClipsDescendants = true
+addCorner(MainFrame, 12)
+addStroke(MainFrame, THEME.BorderGold, 1.3)
+
+pcall(function()
+    local uiScale = Instance.new("UIScale", MainFrame)
+    local function updateScale()
+        local cam = workspace.CurrentCamera
+        if cam then
+            local vp = cam.ViewportSize
+            local s = math.min(1, (vp.X - 24) / WINDOW_W, (vp.Y - 24) / WINDOW_H)
+            uiScale.Scale = math.max(0.55, s)
+        end
+    end
+    updateScale()
+    if workspace.CurrentCamera then
+        workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(updateScale)
+    end
+end)
+
+-- Top Header Bar (Area Drag Window)
+local TopBar = Instance.new("Frame")
+TopBar.Name = "TopBar"
+TopBar.Parent = MainFrame
+TopBar.BackgroundTransparency = 1
+TopBar.Size = UDim2.new(1, 0, 0, 40)
+TopBar.Active = true
+
+local TopDivider = Instance.new("Frame")
+TopDivider.Parent = MainFrame
+TopDivider.BackgroundColor3 = THEME.Divider
+TopDivider.BorderSizePixel = 0
+TopDivider.Position = UDim2.new(0, 0, 0, 40)
+TopDivider.Size = UDim2.new(1, 0, 0, 1)
+
+local TitleLabel = Instance.new("TextLabel")
+TitleLabel.Parent = TopBar
+TitleLabel.BackgroundTransparency = 1
+TitleLabel.Position = UDim2.new(0, 14, 0, 0)
+TitleLabel.Size = UDim2.new(0, 260, 1, 0)
+TitleLabel.Font = Enum.Font.GothamBold
+TitleLabel.Text = "⚡ | R-HUB"
+TitleLabel.TextColor3 = THEME.Gold
+TitleLabel.TextSize = 14
+TitleLabel.TextXAlignment = Enum.TextXAlignment.Left
+
+local MiniButton = Instance.new("TextButton")
+MiniButton.Name = "MiniButton"
+MiniButton.Parent = TopBar
+MiniButton.BackgroundColor3 = THEME.BgCard
+MiniButton.Position = UDim2.new(1, -36, 0.5, -13)
+MiniButton.Size = UDim2.new(0, 26, 0, 26)
+MiniButton.Font = Enum.Font.GothamBold
+MiniButton.Text = "-"
+MiniButton.TextColor3 = THEME.TextWhite
+MiniButton.TextSize = 16
+MiniButton.AutoButtonColor = false
+addCorner(MiniButton, 6)
+addStroke(MiniButton, THEME.StrokeMuted, 1)
+
+-- [[ FLOATING BUTTON DENGAN ICON BABI LUCU ]]
+local FloatingPigBtn = Instance.new("TextButton")
+FloatingPigBtn.Name = "FloatingPigBtn"
+FloatingPigBtn.Parent = ScreenGui
+FloatingPigBtn.Size = UDim2.new(0, 54, 0, 54)
+FloatingPigBtn.Position = UDim2.new(0, 18, 0.42, 0)
+FloatingPigBtn.BackgroundColor3 = THEME.BgMain
+FloatingPigBtn.Text = ""
+FloatingPigBtn.Visible = false
+FloatingPigBtn.Active = true
+FloatingPigBtn.AutoButtonColor = false
+addCorner(FloatingPigBtn, 27)
+addStroke(FloatingPigBtn, THEME.Gold, 2)
+
+local PigContainer = Instance.new("Frame")
+PigContainer.Parent = FloatingPigBtn
+PigContainer.BackgroundTransparency = 1
+PigContainer.Size = UDim2.new(0, 36, 0, 34)
+PigContainer.Position = UDim2.new(0.5, -18, 0.5, -16)
+
+local function makeEar(posX, rot)
+    local ear = Instance.new("Frame")
+    ear.Parent = PigContainer
+    ear.BackgroundColor3 = Color3.fromRGB(255, 138, 170)
+    ear.Size = UDim2.new(0, 11, 0, 12)
+    ear.Position = UDim2.new(0, posX, 0, 0)
+    ear.Rotation = rot
+    ear.BorderSizePixel = 0
+    ear.ZIndex = 1
+    addCorner(ear, 5)
+
+    local inner = Instance.new("Frame")
+    inner.Parent = ear
+    inner.BackgroundColor3 = Color3.fromRGB(220, 95, 135)
+    inner.Size = UDim2.new(0, 6, 0, 7)
+    inner.Position = UDim2.new(0.5, -3, 0.5, -3)
+    inner.BorderSizePixel = 0
+    inner.ZIndex = 2
+    addCorner(inner, 3)
+end
+makeEar(2, -22)
+makeEar(23, 22)
+
+local PigHead = Instance.new("Frame")
+PigHead.Parent = PigContainer
+PigHead.BackgroundColor3 = Color3.fromRGB(255, 182, 202)
+PigHead.Size = UDim2.new(0, 32, 0, 29)
+PigHead.Position = UDim2.new(0.5, -16, 0, 4)
+PigHead.BorderSizePixel = 0
+PigHead.ZIndex = 3
+addCorner(PigHead, 15)
+
+local function makeEye(posX)
+    local eye = Instance.new("Frame")
+    eye.Parent = PigHead
+    eye.BackgroundColor3 = Color3.fromRGB(35, 22, 28)
+    eye.Size = UDim2.new(0, 5, 0, 5)
+    eye.Position = UDim2.new(0, posX, 0, 10)
+    eye.BorderSizePixel = 0
+    eye.ZIndex = 4
+    addCorner(eye, 3)
+
+    local shine = Instance.new("Frame")
+    shine.Parent = eye
+    shine.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+    shine.Size = UDim2.new(0, 2, 0, 2)
+    shine.Position = UDim2.new(0, 1, 0, 1)
+    shine.BorderSizePixel = 0
+    shine.ZIndex = 5
+    addCorner(shine, 1)
+end
+makeEye(7)
+makeEye(20)
+
+local function makeCheek(posX)
+    local cheek = Instance.new("Frame")
+    cheek.Parent = PigHead
+    cheek.BackgroundColor3 = Color3.fromRGB(255, 120, 155)
+    cheek.BackgroundTransparency = 0.3
+    cheek.Size = UDim2.new(0, 6, 0, 4)
+    cheek.Position = UDim2.new(0, posX, 0, 17)
+    cheek.BorderSizePixel = 0
+    cheek.ZIndex = 4
+    addCorner(cheek, 3)
+end
+makeCheek(3)
+makeCheek(23)
+
+local Snout = Instance.new("Frame")
+Snout.Parent = PigHead
+Snout.BackgroundColor3 = Color3.fromRGB(255, 130, 165)
+Snout.Size = UDim2.new(0, 16, 0, 11)
+Snout.Position = UDim2.new(0.5, -8, 0, 15)
+Snout.BorderSizePixel = 0
+Snout.ZIndex = 5
+addCorner(Snout, 6)
+addStroke(Snout, Color3.fromRGB(235, 95, 135), 1)
+
+local function makeNostril(posX)
+    local nos = Instance.new("Frame")
+    nos.Parent = Snout
+    nos.BackgroundColor3 = Color3.fromRGB(85, 30, 50)
+    nos.Size = UDim2.new(0, 3, 0, 4)
+    nos.Position = UDim2.new(0, posX, 0.5, -2)
+    nos.BorderSizePixel = 0
+    nos.ZIndex = 6
+    addCorner(nos, 2)
+end
+makeNostril(4)
+makeNostril(9)
+
+-- [[ BODY LAYOUT ]]
+local BodyFrame = Instance.new("Frame")
+BodyFrame.Name = "BodyFrame"
+BodyFrame.Parent = MainFrame
+BodyFrame.BackgroundTransparency = 1
+BodyFrame.Position = UDim2.new(0, 0, 0, 41)
+BodyFrame.Size = UDim2.new(1, 0, 1, -41)
+
+local SIDEBAR_W = 116
+local Sidebar = Instance.new("Frame")
+Sidebar.Name = "Sidebar"
+Sidebar.Parent = BodyFrame
+Sidebar.BackgroundTransparency = 1
+Sidebar.Size = UDim2.new(0, SIDEBAR_W, 1, 0)
+
+local SideList = Instance.new("UIListLayout", Sidebar)
+SideList.HorizontalAlignment = Enum.HorizontalAlignment.Center
+SideList.SortOrder = Enum.SortOrder.LayoutOrder
+SideList.Padding = UDim.new(0, 4)
+
+local SidePad = Instance.new("UIPadding", Sidebar)
+SidePad.PaddingTop = UDim.new(0, 14)
+
+local VerticalDivider = Instance.new("Frame")
+VerticalDivider.Name = "VerticalDivider"
+VerticalDivider.Parent = BodyFrame
+VerticalDivider.BackgroundColor3 = THEME.Divider
+VerticalDivider.BorderSizePixel = 0
+VerticalDivider.Position = UDim2.new(0, SIDEBAR_W, 0, 0)
+VerticalDivider.Size = UDim2.new(0, 1, 1, 0)
+
+local RightArea = Instance.new("Frame")
+RightArea.Name = "RightArea"
+RightArea.Parent = BodyFrame
+RightArea.BackgroundTransparency = 1
+RightArea.Position = UDim2.new(0, SIDEBAR_W + 1, 0, 0)
+RightArea.Size = UDim2.new(1, -(SIDEBAR_W + 1), 1, 0)
+RightArea.ClipsDescendants = true
+
+-- Top Pill Bar
+local PillBar = Instance.new("Frame")
+PillBar.Name = "PillBar"
+PillBar.Parent = RightArea
+PillBar.BackgroundTransparency = 1
+PillBar.Position = UDim2.new(0, 10, 0, 8)
+PillBar.Size = UDim2.new(1, -20, 0, 28)
+
+local PillLayout = Instance.new("UIListLayout", PillBar)
+PillLayout.FillDirection = Enum.FillDirection.Horizontal
+PillLayout.VerticalAlignment = Enum.VerticalAlignment.Center
+PillLayout.SortOrder = Enum.SortOrder.LayoutOrder
+PillLayout.Padding = UDim.new(0, 4)
+
+-- Content Inner
+local ContentInner = Instance.new("Frame")
+ContentInner.Name = "ContentInner"
+ContentInner.Parent = RightArea
+ContentInner.BackgroundTransparency = 1
+ContentInner.Position = UDim2.new(0, 10, 0, 42)
+ContentInner.Size = UDim2.new(1, -20, 1, -50)
+
+local DelayHeaderBtn = Instance.new("TextButton")
+DelayHeaderBtn.Parent = ContentInner
+DelayHeaderBtn.BackgroundColor3 = THEME.BgMain
+DelayHeaderBtn.Size = UDim2.new(1, 0, 0, 26)
+DelayHeaderBtn.Text = ""
+DelayHeaderBtn.AutoButtonColor = false
+addCorner(DelayHeaderBtn, 6)
+addStroke(DelayHeaderBtn, THEME.StrokeMuted, 1)
+
+local DelayHeaderText = Instance.new("TextLabel")
+DelayHeaderText.Parent = DelayHeaderBtn
+DelayHeaderText.BackgroundTransparency = 1
+DelayHeaderText.Position = UDim2.new(0, 10, 0, 0)
+DelayHeaderText.Size = UDim2.new(1, -30, 1, 0)
+DelayHeaderText.Font = Enum.Font.GothamBold
+DelayHeaderText.Text = "( Auto Farm ) Delay Settings"
+DelayHeaderText.TextColor3 = THEME.Gold
+DelayHeaderText.TextSize = 11
+DelayHeaderText.TextXAlignment = Enum.TextXAlignment.Left
+
+local DelayArrow = Instance.new("TextLabel")
+DelayArrow.Parent = DelayHeaderBtn
+DelayArrow.BackgroundTransparency = 1
+DelayArrow.Position = UDim2.new(1, -24, 0, 0)
+DelayArrow.Size = UDim2.new(0, 18, 1, 0)
+DelayArrow.Font = Enum.Font.GothamBold
+DelayArrow.Text = "▼"
+DelayArrow.TextColor3 = THEME.TextMuted
+DelayArrow.TextSize = 9
+
+local SummaryLabel = Instance.new("TextLabel")
+SummaryLabel.Parent = ContentInner
+SummaryLabel.BackgroundTransparency = 1
+SummaryLabel.Position = UDim2.new(0, 4, 0, 30)
+SummaryLabel.Size = UDim2.new(1, -8, 0, 16)
+SummaryLabel.Font = Enum.Font.GothamSemibold
+SummaryLabel.Text = "F:OFF(0) | C:OFF(0) | A:OFF(0) | S:OFF(0) | P:OFF(0) | Idle"
+SummaryLabel.TextColor3 = THEME.TextMuted
+SummaryLabel.TextSize = 10
+SummaryLabel.TextXAlignment = Enum.TextXAlignment.Left
+SummaryLabel.TextTruncate = Enum.TextTruncate.AtEnd
+
+local DelayPanel = Instance.new("Frame")
+DelayPanel.Parent = ContentInner
+DelayPanel.BackgroundTransparency = 1
+DelayPanel.Position = UDim2.new(0, 0, 0, 48)
+DelayPanel.Size = UDim2.new(1, 0, 0, 0)
+DelayPanel.ClipsDescendants = true
+DelayPanel.Visible = false
+
+local function createDelayRow(labelStr, defaultVal, posY, onChanged)
+    local row = Instance.new("Frame")
+    row.Parent = DelayPanel
+    row.BackgroundTransparency = 1
+    row.Position = UDim2.new(0, 0, 0, posY)
+    row.Size = UDim2.new(1, 0, 0, 24)
+
+    local lbl = Instance.new("TextLabel")
+    lbl.Parent = row
+    lbl.BackgroundTransparency = 1
+    lbl.Position = UDim2.new(0, 4, 0, 0)
+    lbl.Size = UDim2.new(0.65, 0, 1, 0)
+    lbl.Font = Enum.Font.Gotham
+    lbl.Text = labelStr
+    lbl.TextColor3 = THEME.TextMuted
+    lbl.TextSize = 11
+    lbl.TextXAlignment = Enum.TextXAlignment.Left
+
+    local box = Instance.new("TextBox")
+    box.Parent = row
+    box.BackgroundColor3 = THEME.BgCard
+    box.Position = UDim2.new(1, -72, 0.5, -11)
+    box.Size = UDim2.new(0, 72, 0, 22)
+    box.Font = Enum.Font.GothamSemibold
+    box.Text = tostring(defaultVal)
+    box.TextColor3 = THEME.TextWhite
+    box.TextSize = 11
+    box.ClearTextOnFocus = false
+    addCorner(box, 5)
+    addStroke(box, THEME.StrokeMuted, 1)
+
+    box.FocusLost:Connect(function()
+        local num = tonumber(box.Text)
+        if num and num >= 0 then
+            onChanged(num)
+        else
+            box.Text = tostring(defaultVal)
+        end
+    end)
+    return box
+end
+
+createDelayRow("Teleport Delay (sec)", TELEPORT_DELAY, 2, function(v) TELEPORT_DELAY = v end)
+createDelayRow("Harvest Wait (sec)", MASA_TUNGGU, 28, function(v) MASA_TUNGGU = v end)
+createDelayRow("Auto Repair At (%)", REPAIR_THRESHOLD_PCT, 54, function(v) REPAIR_THRESHOLD_PCT = math.clamp(v, 0, 99) end)
+
+local ListSection = Instance.new("Frame")
+ListSection.Name = "ListSection"
+ListSection.Parent = ContentInner
+ListSection.BackgroundTransparency = 1
+ListSection.Position = UDim2.new(0, 0, 0, 48)
+ListSection.Size = UDim2.new(1, 0, 1, -86)
+
+local SelectHeader = Instance.new("TextLabel")
+SelectHeader.Parent = ListSection
+SelectHeader.BackgroundTransparency = 1
+SelectHeader.Position = UDim2.new(0, 4, 0, 0)
+SelectHeader.Size = UDim2.new(1, -138, 0, 18)
+SelectHeader.Font = Enum.Font.Gotham
+SelectHeader.Text = "Select Target (SpawnBahan)"
+SelectHeader.TextColor3 = THEME.TextMuted
+SelectHeader.TextSize = 11
+SelectHeader.TextXAlignment = Enum.TextXAlignment.Left
+
+local RepairToggleBtn = Instance.new("TextButton")
+RepairToggleBtn.Name = "RepairToggleBtn"
+RepairToggleBtn.Parent = ListSection
+RepairToggleBtn.BackgroundColor3 = THEME.BgCard
+RepairToggleBtn.Position = UDim2.new(1, -126, 0, -1)
+RepairToggleBtn.Size = UDim2.new(0, 126, 0, 19)
+RepairToggleBtn.Font = Enum.Font.GothamBold
+RepairToggleBtn.Text = "Auto Repair: OFF"
+RepairToggleBtn.TextColor3 = THEME.TextMuted
+RepairToggleBtn.TextSize = 10
+RepairToggleBtn.AutoButtonColor = false
+RepairToggleBtn.Visible = false
+addCorner(RepairToggleBtn, 6)
+local RepairToggleStroke = addStroke(RepairToggleBtn, THEME.StrokeMuted, 1)
+
+local SearchBox = Instance.new("TextBox")
+SearchBox.Parent = ListSection
+SearchBox.BackgroundColor3 = THEME.BgInput
+SearchBox.Position = UDim2.new(0, 0, 0, 20)
+SearchBox.Size = UDim2.new(1, 0, 0, 24)
+SearchBox.Font = Enum.Font.Gotham
+SearchBox.PlaceholderText = "Search..."
+SearchBox.PlaceholderColor3 = Color3.fromRGB(115, 115, 125)
+SearchBox.Text = ""
+SearchBox.TextColor3 = THEME.TextWhite
+SearchBox.TextSize = 11
+SearchBox.ClearTextOnFocus = false
+addCorner(SearchBox, 6)
+addStroke(SearchBox, Color3.fromRGB(36, 36, 42), 1)
+
+local ItemScroll = Instance.new("ScrollingFrame")
+ItemScroll.Name = "ItemScroll"
+ItemScroll.Parent = ListSection
+ItemScroll.BackgroundTransparency = 1
+ItemScroll.BorderSizePixel = 0
+ItemScroll.Position = UDim2.new(0, 0, 0, 48)
+ItemScroll.Size = UDim2.new(1, 0, 1, -48)
+ItemScroll.ScrollBarThickness = 3
+ItemScroll.ScrollBarImageColor3 = THEME.BorderGold
+ItemScroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+
+local ItemLayout = Instance.new("UIListLayout", ItemScroll)
+ItemLayout.SortOrder = Enum.SortOrder.LayoutOrder
+ItemLayout.Padding = UDim.new(0, 4)
+ItemLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+    ItemScroll.CanvasSize = UDim2.new(0, 0, 0, ItemLayout.AbsoluteContentSize.Y + 4)
+end)
+
+local MiscSection = Instance.new("ScrollingFrame")
+MiscSection.Name = "MiscSection"
+MiscSection.Parent = ContentInner
+MiscSection.BackgroundTransparency = 1
+MiscSection.BorderSizePixel = 0
+MiscSection.Position = UDim2.new(0, 0, 0, 48)
+MiscSection.Size = UDim2.new(1, 0, 1, -86)
+MiscSection.ScrollBarThickness = 3
+MiscSection.ScrollBarImageColor3 = THEME.BorderGold
+MiscSection.CanvasSize = UDim2.new(0, 0, 0, 0)
+MiscSection.Visible = false
+
+local MiscLayout = Instance.new("UIListLayout", MiscSection)
+MiscLayout.SortOrder = Enum.SortOrder.LayoutOrder
+MiscLayout.Padding = UDim.new(0, 6)
+MiscLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+    MiscSection.CanvasSize = UDim2.new(0, 0, 0, MiscLayout.AbsoluteContentSize.Y + 4)
+end)
+
+local function createMiscRow(title, btnText, callback, accentColor)
+    local card = Instance.new("Frame")
+    card.Parent = MiscSection
+    card.BackgroundColor3 = THEME.BgCard
+    card.Size = UDim2.new(1, -2, 0, 32)
+    addCorner(card, 6)
+    addStroke(card, THEME.StrokeMuted, 1)
+
+    local lbl = Instance.new("TextLabel")
+    lbl.Parent = card
+    lbl.BackgroundTransparency = 1
+    lbl.Position = UDim2.new(0, 10, 0, 0)
+    lbl.Size = UDim2.new(0.62, 0, 1, 0)
+    lbl.Font = Enum.Font.GothamSemibold
+    lbl.Text = title
+    lbl.TextColor3 = THEME.TextWhite
+    lbl.TextSize = 11
+    lbl.TextXAlignment = Enum.TextXAlignment.Left
+
+    local btn = Instance.new("TextButton")
+    btn.Parent = card
+    btn.BackgroundColor3 = accentColor or THEME.BgMain
+    btn.Position = UDim2.new(1, -108, 0.5, -11)
+    btn.Size = UDim2.new(0, 100, 0, 22)
+    btn.Font = Enum.Font.GothamBold
+    btn.Text = btnText
+    btn.TextColor3 = accentColor and THEME.TextDark or THEME.TextWhite
+    btn.TextSize = 10
+    btn.AutoButtonColor = false
+    addCorner(btn, 5)
+    addStroke(btn, accentColor or THEME.StrokeMuted, 1)
+    btn.Activated:Connect(function() callback(btn) end)
+    return card, btn
+end
+
+-- Bottom Bar
+local BottomBar = Instance.new("Frame")
+BottomBar.Name = "BottomBar"
+BottomBar.Parent = ContentInner
+BottomBar.BackgroundTransparency = 1
+BottomBar.Position = UDim2.new(0, 0, 1, -32)
+BottomBar.Size = UDim2.new(1, 0, 0, 32)
+
+local StartBtn = Instance.new("TextButton")
+StartBtn.Name = "StartBtn"
+StartBtn.Parent = BottomBar
+StartBtn.BackgroundColor3 = THEME.BgCard
+StartBtn.Position = UDim2.new(0, 0, 0, 2)
+StartBtn.Size = UDim2.new(0, 86, 0, 28)
+StartBtn.Font = Enum.Font.GothamBold
+StartBtn.Text = "⚡ START"
+StartBtn.TextColor3 = THEME.TextWhite
+StartBtn.TextSize = 11
+StartBtn.AutoButtonColor = false
+addCorner(StartBtn, 12)
+local StartStroke = addStroke(StartBtn, THEME.StrokeMuted, 1.2)
+
+local StopBtn = Instance.new("TextButton")
+StopBtn.Name = "StopBtn"
+StopBtn.Parent = BottomBar
+StopBtn.BackgroundColor3 = THEME.BgCard
+StopBtn.Position = UDim2.new(0, 92, 0, 2)
+StopBtn.Size = UDim2.new(0, 74, 0, 28)
+StopBtn.Font = Enum.Font.GothamBold
+StopBtn.Text = "STOP"
+StopBtn.TextColor3 = THEME.TextWhite
+StopBtn.TextSize = 11
+StopBtn.AutoButtonColor = false
+addCorner(StopBtn, 12)
+local StopStroke = addStroke(StopBtn, THEME.StrokeMuted, 1.2)
+
+local SelectAllBtn = Instance.new("TextButton")
+SelectAllBtn.Name = "SelectAllBtn"
+SelectAllBtn.Parent = BottomBar
+SelectAllBtn.BackgroundColor3 = THEME.BgCard
+SelectAllBtn.Position = UDim2.new(1, -128, 0, 2)
+SelectAllBtn.Size = UDim2.new(0, 62, 0, 28)
+SelectAllBtn.Font = Enum.Font.GothamSemibold
+SelectAllBtn.Text = "All"
+SelectAllBtn.TextColor3 = THEME.TextMuted
+SelectAllBtn.TextSize = 10
+SelectAllBtn.AutoButtonColor = false
+addCorner(SelectAllBtn, 12)
+addStroke(SelectAllBtn, THEME.StrokeMuted, 1)
+
+local ClearBtn = Instance.new("TextButton")
+ClearBtn.Name = "ClearBtn"
+ClearBtn.Parent = BottomBar
+ClearBtn.BackgroundColor3 = THEME.BgCard
+ClearBtn.Position = UDim2.new(1, -62, 0, 2)
+ClearBtn.Size = UDim2.new(0, 62, 0, 28)
+ClearBtn.Font = Enum.Font.GothamSemibold
+ClearBtn.Text = "Clear"
+ClearBtn.TextColor3 = THEME.TextMuted
+ClearBtn.TextSize = 10
+ClearBtn.AutoButtonColor = false
+addCorner(ClearBtn, 12)
+addStroke(ClearBtn, THEME.StrokeMuted, 1)
+
+-- [[ KONTROL TAB & ITEM LIST ]]
+local currentTab = "FARM"
+local delayExpanded = false
+local sidebarButtons = {}
+local pillButtons = {}
+local suppressSearch = false
+
+local TAB_META = {
+    FARM      = { side = "AUTO FARM",  pill = "Main Farm",  pillW = 64, header = "( Auto Farm ) Delay Settings",  selectLbl = "Select Target (SpawnBahan)",         tag = "Farm",      map = TARGET_MAPPING,  selected = SelectedTargets },
+    CRAFT     = { side = "CRAFT FARM", pill = "Craft Farm", pillW = 66, header = "( Craft Farm ) Delay Settings", selectLbl = "Select Target (BahanCraft)",         tag = "Craft",     map = CRAFT_MAPPING,   selected = SelectedCraft },
+    AUTOCRAFT = { side = "AUTO CRAFT", pill = "Auto Craft", pillW = 64, header = "( Auto Craft ) Delay Settings", selectLbl = "Pilih Olah (Meja) & Lebur (Tungku)", tag = "AutoCraft", isAutoCraft = true,    selected = SelectedAutoCraft },
+    RESTOCK   = { side = "RESTOCK",    pill = "Restock",    pillW = 54, header = "( Restock ) Delay Settings",    selectLbl = "Select Item (Restock)",              tag = "Restock",   map = RESTOCK_MAPPING, selected = SelectedRestock },
+    PIG       = { side = "PIG FARM",   pill = "Pig Farm",   pillW = 58, header = "( Pig Farm ) Delay Settings",   selectLbl = "Select Feed (Pig Farm)",             tag = "Feed",      map = FEED_MAPPING,    selected = SelectedFeed },
+    MISC      = { side = "MISC",       pill = "Config",     pillW = 47, header = "( Config ) Global Settings",    selectLbl = "Settings",                           tag = "Misc",      map = nil,             selected = nil },
+}
+
+local function updateSummaryAndButtons()
+    local fTxt = _G.AlitHubFarmActive and "ON" or "OFF"
+    local cTxt = _G.AlitHubCraftActive and "ON" or "OFF"
+    local aTxt = _G.AlitHubAutoCraftActive and "ON" or "OFF"
+    local rTxt = _G.AlitHubRestockActive and "ON" or "OFF"
+    local pTxt = _G.AlitHubPigActive and "ON" or "OFF"
+    SummaryLabel.Text = string.format(
+        "F:%s(%d) | C:%s(%d) | A:%s(%d) | S:%s(%d) | P:%s(%d) | %s",
+        fTxt, #SelectedTargets, cTxt, #SelectedCraft, aTxt, #SelectedAutoCraft, rTxt, #SelectedRestock, pTxt, #SelectedFeed, liveStatusText
+    )
+
+    local isActive = (currentTab == "FARM" and _G.AlitHubFarmActive)
+        or (currentTab == "CRAFT" and _G.AlitHubCraftActive)
+        or (currentTab == "AUTOCRAFT" and _G.AlitHubAutoCraftActive)
+        or (currentTab == "RESTOCK" and _G.AlitHubRestockActive)
+        or (currentTab == "PIG" and _G.AlitHubPigActive)
+        or (currentTab == "MISC" and (_G.AlitHubFarmActive or _G.AlitHubCraftActive or _G.AlitHubAutoCraftActive or _G.AlitHubRestockActive or _G.AlitHubPigActive))
+
+    if isActive then
+        StartBtn.BackgroundColor3 = THEME.GoldItem
+        StartBtn.TextColor3 = THEME.TextDark
+        if StartStroke then StartStroke.Color = THEME.Gold end
+        StopBtn.BackgroundColor3 = THEME.BgCard
+        StopBtn.TextColor3 = THEME.TextWhite
+        if StopStroke then StopStroke.Color = THEME.Red end
+    else
+        StartBtn.BackgroundColor3 = THEME.BgCard
+        StartBtn.TextColor3 = THEME.TextWhite
+        if StartStroke then StartStroke.Color = THEME.StrokeMuted end
+        StopBtn.BackgroundColor3 = THEME.BgCard
+        StopBtn.TextColor3 = THEME.TextMuted
+        if StopStroke then StopStroke.Color = THEME.StrokeMuted end
+    end
+end
+
+local function setLiveStatus(msg)
+    if liveStatusText ~= msg then
+        liveStatusText = msg
+        pcall(updateSummaryAndButtons)
+    end
+end
+
+local function refreshDelayLayout()
+    if delayExpanded then
+        DelayPanel.Visible = true
+        DelayPanel.Size = UDim2.new(1, 0, 0, 82)
+        DelayArrow.Text = "▲"
+        ListSection.Position = UDim2.new(0, 0, 0, 134)
+        ListSection.Size = UDim2.new(1, 0, 1, -172)
+        MiscSection.Position = UDim2.new(0, 0, 0, 134)
+        MiscSection.Size = UDim2.new(1, 0, 1, -172)
+    else
+        DelayPanel.Visible = false
+        DelayPanel.Size = UDim2.new(1, 0, 0, 0)
+        DelayArrow.Text = "▼"
+        ListSection.Position = UDim2.new(0, 0, 0, 48)
+        ListSection.Size = UDim2.new(1, 0, 1, -86)
+        MiscSection.Position = UDim2.new(0, 0, 0, 48)
+        MiscSection.Size = UDim2.new(1, 0, 1, -86)
+    end
+end
+
+local function styleItemRow(btn, stroke, isSelected)
+    if isSelected then
+        btn.BackgroundColor3 = THEME.GoldItem
+        btn.TextColor3 = THEME.TextDark
+        btn.Font = Enum.Font.GothamBold
+        if stroke then stroke.Color = THEME.Gold end
+    else
+        btn.BackgroundColor3 = THEME.BgCard
+        btn.TextColor3 = THEME.TextWhite
+        btn.Font = Enum.Font.GothamSemibold
+        if stroke then stroke.Color = Color3.fromRGB(44, 44, 52) end
+    end
+end
+
+local function rebuildItemList()
+    for _, child in ipairs(ItemScroll:GetChildren()) do
+        if child:IsA("TextButton") or child:IsA("Frame") then child:Destroy() end
+    end
+
+    local meta = TAB_META[currentTab]
+    if not meta then return end
+    local query = string.lower(SearchBox.Text or "")
+
+    if meta.isAutoCraft then
+        for idx, rec in ipairs(AUTO_CRAFT_RECIPES) do
+            local fullLabel = string.format("[%s] %s (%s)", rec.stasiun, rec.nama, rec.desc)
+            if query == "" or string.find(string.lower(fullLabel), query, 1, true) then
+                local container = Instance.new("Frame")
+                container.Name = "AutoCraft_" .. rec.id
+                container.Parent = ItemScroll
+                container.LayoutOrder = idx
+                container.BackgroundTransparency = 1
+                container.Size = UDim2.new(1, -2, 0, 28)
+
+                local row = Instance.new("TextButton")
+                row.Parent = container
+                row.Size = UDim2.new(1, -92, 1, 0)
+                row.Text = "  " .. fullLabel
+                row.TextSize = 10
+                row.TextXAlignment = Enum.TextXAlignment.Left
+                row.TextTruncate = Enum.TextTruncate.AtEnd
+                row.AutoButtonColor = false
+                addCorner(row, 6)
+                local stroke = addStroke(row, Color3.fromRGB(44, 44, 52), 1)
+
+                local selectedTbl = meta.selected
+                styleItemRow(row, stroke, table.find(selectedTbl, rec.id) ~= nil)
+
+                row.Activated:Connect(function()
+                    local pos = table.find(selectedTbl, rec.id)
+                    if pos then
+                        table.remove(selectedTbl, pos)
+                        styleItemRow(row, stroke, false)
+                    else
+                        table.insert(selectedTbl, rec.id)
+                        styleItemRow(row, stroke, true)
+                    end
+                    updateSummaryAndButtons()
+                end)
+
+                local batchBox = Instance.new("TextBox")
+                batchBox.Parent = container
+                batchBox.BackgroundColor3 = THEME.BgCard
+                batchBox.Position = UDim2.new(1, -88, 0.5, -12)
+                batchBox.Size = UDim2.new(0, 42, 0, 24)
+                batchBox.Font = Enum.Font.GothamBold
+                batchBox.Text = tostring(CraftBatches[rec.id] or rec.defaultBatch)
+                batchBox.TextColor3 = THEME.Gold
+                batchBox.TextSize = 10
+                batchBox.ClearTextOnFocus = false
+                addCorner(batchBox, 6)
+                addStroke(batchBox, THEME.StrokeMuted, 1)
+
+                batchBox.FocusLost:Connect(function()
+                    local num = tonumber(batchBox.Text)
+                    if num then
+                        local clamped = math.clamp(math.floor(num), 1, rec.maksBatch)
+                        CraftBatches[rec.id] = clamped
+                        batchBox.Text = tostring(clamped)
+                    else
+                        batchBox.Text = tostring(CraftBatches[rec.id] or rec.defaultBatch)
+                    end
+                end)
+
+                local maksBtn = Instance.new("TextButton")
+                maksBtn.Parent = container
+                maksBtn.BackgroundColor3 = THEME.BgCard
+                maksBtn.Position = UDim2.new(1, -42, 0.5, -12)
+                maksBtn.Size = UDim2.new(0, 42, 0, 24)
+                maksBtn.Font = Enum.Font.GothamBold
+                maksBtn.Text = "x" .. tostring(rec.maksBatch)
+                maksBtn.TextColor3 = THEME.TextWhite
+                maksBtn.TextSize = 10
+                maksBtn.AutoButtonColor = false
+                addCorner(maksBtn, 6)
+                addStroke(maksBtn, THEME.BorderGold, 1)
+
+                maksBtn.Activated:Connect(function()
+                    CraftBatches[rec.id] = rec.maksBatch
+                    batchBox.Text = tostring(rec.maksBatch)
+                end)
+            end
+        end
+        ItemScroll.CanvasSize = UDim2.new(0, 0, 0, ItemLayout.AbsoluteContentSize.Y + 4)
+        return
+    end
+
+    if not meta.map then return end
+
+    local keys = {}
+    for disp in pairs(meta.map) do
+        table.insert(keys, disp)
+    end
+    table.sort(keys)
+
+    for idx, disp in ipairs(keys) do
+        local val = meta.map[disp]
+        local fullLabel = string.format("[%s] %s  |  %s", meta.tag, disp, val)
+        if query == "" or string.find(string.lower(fullLabel), query, 1, true) then
+            local row = Instance.new("TextButton")
+            row.Name = "Item_" .. val
+            row.Parent = ItemScroll
+            row.LayoutOrder = idx
+            row.Size = UDim2.new(1, -2, 0, 26)
+            row.Text = "  " .. fullLabel
+            row.TextSize = 11
+            row.TextXAlignment = Enum.TextXAlignment.Left
+            row.AutoButtonColor = false
+            addCorner(row, 6)
+            local stroke = addStroke(row, Color3.fromRGB(44, 44, 52), 1)
+
+            local selectedTbl = meta.selected
+            styleItemRow(row, stroke, table.find(selectedTbl, val) ~= nil)
+
+            row.Activated:Connect(function()
+                local pos = table.find(selectedTbl, val)
+                if pos then
+                    table.remove(selectedTbl, pos)
+                    styleItemRow(row, stroke, false)
+                else
+                    table.insert(selectedTbl, val)
+                    styleItemRow(row, stroke, true)
+                end
+                updateSummaryAndButtons()
+            end)
+        end
+    end
+    ItemScroll.CanvasSize = UDim2.new(0, 0, 0, ItemLayout.AbsoluteContentSize.Y + 4)
+end
+
+local function switchTab(tabKey)
+    currentTab = tabKey
+    local meta = TAB_META[tabKey]
+
+    for k, info in pairs(sidebarButtons) do
+        local on = (k == tabKey)
+        info.label.TextColor3 = on and THEME.Gold or THEME.TextWhite
+        info.line.Visible = on
+    end
+    for k, info in pairs(pillButtons) do
+        local on = (k == tabKey)
+        info.btn.TextColor3 = on and THEME.Gold or THEME.TextMuted
+        if info.stroke then
+            info.stroke.Color = on and THEME.Gold or THEME.StrokeMuted
+            info.stroke.Thickness = on and 1.4 or 1
+        end
+    end
+
+    DelayHeaderText.Text = meta.header
+    SelectHeader.Text = meta.selectLbl
+    suppressSearch = true
+    SearchBox.Text = ""
+    suppressSearch = false
+
+    local isMisc = (tabKey == "MISC")
+    ListSection.Visible = not isMisc
+    MiscSection.Visible = isMisc
+    SelectAllBtn.Visible = not isMisc
+    ClearBtn.Visible = not isMisc
+    RepairToggleBtn.Visible = (tabKey == "CRAFT")
+
+    if isMisc then
+        StartBtn.Text = "⚡ START ALL"
+        StopBtn.Text = "STOP ALL"
+    else
+        StartBtn.Text = "⚡ START"
+        StopBtn.Text = "STOP"
+        rebuildItemList()
+    end
+    updateSummaryAndButtons()
+end
+
+local TAB_ORDER = {"FARM", "CRAFT", "AUTOCRAFT", "RESTOCK", "PIG", "MISC"}
+for idx, key in ipairs(TAB_ORDER) do
+    local meta = TAB_META[key]
+    local holder = Instance.new("TextButton")
+    holder.Name = "Side_" .. key
+    holder.Parent = Sidebar
+    holder.LayoutOrder = idx
+    holder.BackgroundTransparency = 1
+    holder.Size = UDim2.new(1, -12, 0, 28)
+    holder.Text = ""
+
+    local lbl = Instance.new("TextLabel")
+    lbl.Parent = holder
+    lbl.BackgroundTransparency = 1
+    lbl.Size = UDim2.new(1, 0, 1, -4)
+    lbl.Font = Enum.Font.GothamBold
+    lbl.Text = meta.side
+    lbl.TextColor3 = THEME.TextWhite
+    lbl.TextSize = 11
+
+    local underline = Instance.new("Frame")
+    underline.Parent = holder
+    underline.BackgroundColor3 = THEME.Gold
+    underline.BorderSizePixel = 0
+    underline.Position = UDim2.new(0.14, 0, 1, -3)
+    underline.Size = UDim2.new(0.72, 0, 0, 2)
+    underline.Visible = false
+    addCorner(underline, 1)
+
+    holder.Activated:Connect(function() switchTab(key) end)
+    sidebarButtons[key] = { label = lbl, line = underline }
+end
+
+for idx, key in ipairs(TAB_ORDER) do
+    local meta = TAB_META[key]
+    local pill = Instance.new("TextButton")
+    pill.Name = "Pill_" .. key
+    pill.Parent = PillBar
+    pill.LayoutOrder = idx
+    pill.BackgroundColor3 = THEME.BgMain
+    pill.Size = UDim2.new(0, meta.pillW or 58, 0, 26)
+    pill.Font = Enum.Font.GothamSemibold
+    pill.Text = meta.pill
+    pill.TextColor3 = THEME.TextMuted
+    pill.TextSize = 9
+    pill.AutoButtonColor = false
+    addCorner(pill, 13)
+    local stroke = addStroke(pill, THEME.StrokeMuted, 1)
+    pill.Activated:Connect(function() switchTab(key) end)
+    pillButtons[key] = { btn = pill, stroke = stroke }
+end
+
+local GearPill = Instance.new("TextButton")
+GearPill.Name = "GearPill"
+GearPill.Parent = PillBar
+GearPill.LayoutOrder = 99
+GearPill.BackgroundColor3 = THEME.BgMain
+GearPill.Size = UDim2.new(0, 26, 0, 26)
+GearPill.Font = Enum.Font.GothamBold
+GearPill.Text = "⚙"
+GearPill.TextColor3 = THEME.TextMuted
+GearPill.TextSize = 13
+GearPill.AutoButtonColor = false
+addCorner(GearPill, 13)
+addStroke(GearPill, THEME.StrokeMuted, 1)
+GearPill.Activated:Connect(function()
+    delayExpanded = not delayExpanded
+    refreshDelayLayout()
+end)
+
+-- [[ MISC TAB ITEMS (TERMASUK FITUR REJOIN AVATAR) ]]
+createMiscRow("Rejoin Server (Rejoin Avatar)", "REJOIN", function(btn)
+    btn.Text = "REJOINING..."
+    setLiveStatus("Rejoining server...")
+    local ok, err = pcall(function()
+        if game.PlaceId == 0 then
+            error("PlaceId = 0 (Studio local)")
+        end
+        if #Players:GetPlayers() <= 1 or game.JobId == "" then
+            TeleportService:Teleport(game.PlaceId, LocalPlayer)
+        else
+            TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, LocalPlayer)
+        end
+    end)
+    if not ok then
+        local ok2 = pcall(function()
+            if game.PlaceId ~= 0 then
+                TeleportService:Teleport(game.PlaceId, LocalPlayer)
+            end
+        end)
+        if not ok2 then
+            btn.Text = "REJOIN"
+            setLiveStatus("Rejoin gagal: " .. tostring(err))
+        end
+    end
+end, THEME.GoldItem)
+
+local syncRepairUI
+local _, MiscRepairBtn = createMiscRow("Auto Repair Tools (Normal -> Darurat)", "OFF", function()
+    _G.AlitHubAutoRepair = not _G.AlitHubAutoRepair
+    syncRepairUI()
+end)
+
+syncRepairUI = function()
+    local on = (_G.AlitHubAutoRepair == true)
+    RepairToggleBtn.Text = on and "Auto Repair: ON" or "Auto Repair: OFF"
+    RepairToggleBtn.BackgroundColor3 = on and THEME.GoldItem or THEME.BgCard
+    RepairToggleBtn.TextColor3 = on and THEME.TextDark or THEME.TextMuted
+    if RepairToggleStroke then
+        RepairToggleStroke.Color = on and THEME.Gold or THEME.StrokeMuted
+    end
+    if MiscRepairBtn then
+        MiscRepairBtn.Text = on and "ON" or "OFF"
+        MiscRepairBtn.BackgroundColor3 = on and THEME.GoldItem or THEME.BgMain
+        MiscRepairBtn.TextColor3 = on and THEME.TextDark or THEME.TextWhite
+    end
+    pcall(updateSummaryAndButtons)
+end
+
+RepairToggleBtn.Activated:Connect(function()
+    _G.AlitHubAutoRepair = not _G.AlitHubAutoRepair
+    syncRepairUI()
+end)
+
+createMiscRow("Anti-AFK Kick Protection", "ACTIVE", function(btn)
+    btn.Text = "ACTIVE"
+end)
+
+createMiscRow("Toggle Delay Settings Panel", "OPEN / CLOSE", function()
+    delayExpanded = not delayExpanded
+    refreshDelayLayout()
+end)
+
+createMiscRow("Clear All Selected Items", "CLEAR ALL", function()
+    clearTable(SelectedTargets)
+    clearTable(SelectedCraft)
+    clearTable(SelectedAutoCraft)
+    clearTable(SelectedRestock)
+    clearTable(SelectedFeed)
+    updateSummaryAndButtons()
+end)
+
+DelayHeaderBtn.Activated:Connect(function()
+    delayExpanded = not delayExpanded
+    refreshDelayLayout()
+end)
+
+SearchBox:GetPropertyChangedSignal("Text"):Connect(function()
+    if not suppressSearch then
+        rebuildItemList()
+    end
+end)
+
+StartBtn.Activated:Connect(function()
+    if currentTab == "FARM" then
+        _G.AlitHubFarmActive = true
+        liveStatusText = (#SelectedTargets > 0) and "Farm Running" or "Pilih target dulu!"
+    elseif currentTab == "CRAFT" then
+        _G.AlitHubCraftActive = true
+        liveStatusText = (#SelectedCraft > 0) and "Craft Farm Running" or "Pilih batu/pohon!"
+    elseif currentTab == "AUTOCRAFT" then
+        _G.AlitHubAutoCraftActive = true
+        liveStatusText = (#SelectedAutoCraft > 0) and "Auto Craft ON" or "Pilih resep dulu!"
+    elseif currentTab == "RESTOCK" then
+        _G.AlitHubRestockActive = true
+        liveStatusText = (#SelectedRestock > 0) and "Restock Running" or "Pilih item dulu!"
+    elseif currentTab == "PIG" then
+        _G.AlitHubPigActive = true
+        liveStatusText = "Pig Running"
+    elseif currentTab == "MISC" then
+        _G.AlitHubFarmActive = true
+        _G.AlitHubCraftActive = true
+        _G.AlitHubAutoCraftActive = true
+        _G.AlitHubRestockActive = true
+        _G.AlitHubPigActive = true
+        liveStatusText = "All Running"
+    end
+    updateSummaryAndButtons()
+end)
+
+StopBtn.Activated:Connect(function()
+    if currentTab == "FARM" then
+        _G.AlitHubFarmActive = false
+    elseif currentTab == "CRAFT" then
+        _G.AlitHubCraftActive = false
+    elseif currentTab == "AUTOCRAFT" then
+        _G.AlitHubAutoCraftActive = false
+    elseif currentTab == "RESTOCK" then
+        _G.AlitHubRestockActive = false
+    elseif currentTab == "PIG" then
+        _G.AlitHubPigActive = false
+    elseif currentTab == "MISC" then
+        _G.AlitHubFarmActive = false
+        _G.AlitHubCraftActive = false
+        _G.AlitHubAutoCraftActive = false
+        _G.AlitHubRestockActive = false
+        _G.AlitHubPigActive = false
+    end
+    if not (_G.AlitHubFarmActive or _G.AlitHubCraftActive or _G.AlitHubAutoCraftActive or _G.AlitHubRestockActive or _G.AlitHubPigActive) then
+        liveStatusText = "Idle"
+    end
+    updateSummaryAndButtons()
+end)
+
+SelectAllBtn.Activated:Connect(function()
+    local meta = TAB_META[currentTab]
+    if not meta then return end
+    if meta.isAutoCraft then
+        for _, r in ipairs(AUTO_CRAFT_RECIPES) do
+            if not table.find(meta.selected, r.id) then
+                table.insert(meta.selected, r.id)
+            end
+        end
+    elseif meta.map then
+        for _, val in pairs(meta.map) do
+            if not table.find(meta.selected, val) then
+                table.insert(meta.selected, val)
+            end
+        end
+    else
+        return
+    end
+    rebuildItemList()
+    updateSummaryAndButtons()
+end)
+
+ClearBtn.Activated:Connect(function()
+    local meta = TAB_META[currentTab]
+    if not meta or not meta.selected then return end
+    clearTable(meta.selected)
+    rebuildItemList()
+    updateSummaryAndButtons()
+end)
+
+MiniButton.Activated:Connect(function()
+    MainFrame.Visible = false
+    FloatingPigBtn.Visible = true
+end)
+
+-- [[ DRAG SYSTEM (KHUSUS TOPBAR & FLOATING PIG) ]]
+local dragToggle, dragInput, dragStart, startPos
+TopBar.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        dragToggle = true
+        dragStart = input.Position
+        startPos = MainFrame.Position
+        input.Changed:Connect(function()
+            if input.UserInputState == Enum.UserInputState.End then dragToggle = false end
+        end)
+    end
+end)
+TopBar.InputChanged:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+        dragInput = input
+    end
+end)
+UserInputService.InputChanged:Connect(function(input)
+    if input == dragInput and dragToggle then
+        local delta = input.Position - dragStart
+        MainFrame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+    end
+end)
+
+local pigDragToggle, pigDragInput, pigDragStart, pigStartPos, pigMoved
+FloatingPigBtn.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        pigDragToggle = true
+        pigMoved = false
+        pigDragStart = input.Position
+        pigStartPos = FloatingPigBtn.Position
+        input.Changed:Connect(function()
+            if input.UserInputState == Enum.UserInputState.End then pigDragToggle = false end
+        end)
+    end
+end)
+FloatingPigBtn.InputChanged:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+        pigDragInput = input
+    end
+end)
+UserInputService.InputChanged:Connect(function(input)
+    if input == pigDragInput and pigDragToggle then
+        local delta = input.Position - pigDragStart
+        if delta.Magnitude > 6 then pigMoved = true end
+        FloatingPigBtn.Position = UDim2.new(pigStartPos.X.Scale, pigStartPos.X.Offset + delta.X, pigStartPos.Y.Scale, pigStartPos.Y.Offset + delta.Y)
+    end
+end)
+FloatingPigBtn.Activated:Connect(function()
+    if not pigMoved then
+        FloatingPigBtn.Visible = false
+        MainFrame.Visible = true
+    end
+end)
+
+refreshDelayLayout()
+syncRepairUI()
+switchTab("FARM")
+
+-- [[ LOGIKA HELPER FARMING ]]
+local function normalizeName(str)
+    return string.lower((tostring(str or ""):gsub("[%s_]+", "")))
+end
+
+local function nameMatches(objName, selectedList)
+    if table.find(selectedList, objName) then
+        return true
+    end
+    local normObj = normalizeName(objName)
+    for _, target in ipairs(selectedList) do
+        local normTarget = normalizeName(target)
+        if string.sub(normObj, 1, #normTarget) == normTarget then
+            return true
+        end
+    end
+    return false
+end
+
+local function collectMatching(container, selectedList, outList, stats)
+    outList = outList or {}
+    if not container then return outList end
+    for _, child in ipairs(container:GetChildren()) do
+        if stats then stats.scanned += 1 end
+        if child:IsA("Folder") then
+            collectMatching(child, selectedList, outList, stats)
+        elseif nameMatches(child.Name, selectedList) then
+            table.insert(outList, child)
+        elseif child:IsA("Model") then
+            collectMatching(child, selectedList, outList, stats)
+        end
+    end
+    return outList
+end
+
+local function findBestPrompt(obj, preferredName)
+    if not obj then return nil end
+    local best, bestScore = nil, -1
+    for _, desc in ipairs(obj:GetDescendants()) do
+        if desc:IsA("ProximityPrompt") then
+            local score = (desc.Enabled and 10 or 0) + ((preferredName and desc.Name == preferredName) and 5 or 0)
+            if score > bestScore then
+                bestScore = score
+                best = desc
+            end
+        end
+    end
+    return best
+end
+
+local function equipItem(itemName)
+    local bp = LocalPlayer:FindFirstChild("Backpack")
+    local char = LocalPlayer.Character
+    if bp and char then
+        local tool = bp:FindFirstChild(itemName)
+        if tool and char:FindFirstChildOfClass("Humanoid") then
+            char.Humanoid:EquipTool(tool)
+            return true
+        end
+    end
+    return char and char:FindFirstChild(itemName) ~= nil
+end
+
+local function instantTeleportTo(root, targetCFrame)
+    if root and root.Parent then
+        root.AssemblyLinearVelocity = Vector3.zero
+        root.CFrame = targetCFrame
+        root.AssemblyLinearVelocity = Vector3.zero
+    end
+end
+
+local function getPromptWorldPos(obj, prompt)
+    local p = prompt and prompt.Parent
+    if p and p:IsA("Attachment") then
+        return p.WorldPosition
+    elseif p and p:IsA("BasePart") then
+        return p.Position
+    end
+    local att = obj:FindFirstChild("TebangPromptAtt", true)
+    if att and att:IsA("Attachment") then
+        return att.WorldPosition
+    end
+    local part = obj:IsA("BasePart") and obj or (obj:IsA("Model") and obj.PrimaryPart) or obj:FindFirstChildWhichIsA("BasePart", true)
+    if part then
+        return part.Position
+    end
+    if obj:IsA("Model") or obj:IsA("PVInstance") then
+        local ok, pivot = pcall(function() return obj:GetPivot() end)
+        if ok and pivot then
+            return pivot.Position
+        end
+    end
+    return nil
+end
+
+-- [[ SISTEM AUTO REPAIR ALAT (PRIORITAS NORMAL + BAHAN -> FALLBACK DARURAT KOIN SAJA) ]]
+local function refreshTempaSnapshot(forceRefresh)
+    findTempaRemotes()
+    if not TempaAksiRemote then return tempaSnapshot end
+    local now = os.clock()
+    if not forceRefresh and tempaSnapshot and (now - lastSnapFetch) < 3 then
+        return tempaSnapshot
+    end
+    local ok, res = pcall(function()
+        return TempaAksiRemote:InvokeServer({ aksi = "state" })
+    end)
+    if ok and type(res) == "table" and (res.ok or res.alat) then
+        tempaSnapshot = res
+        lastSnapFetch = os.clock()
+    end
+    return tempaSnapshot
+end
+
+local function isToolBrokenInSnap(toolObj)
+    if not toolObj or not tempaSnapshot or type(tempaSnapshot.alat) ~= "table" then
+        return false
+    end
+    local targetName = toolObj:GetAttribute("ToolName") or toolObj.Name
+    local normTarget = normalizeName(targetName)
+    local foundAny, foundWorking = false, false
+    for _, entry in ipairs(tempaSnapshot.alat) do
+        if normalizeName(entry.toolName or "") == normTarget then
+            foundAny = true
+            if (tonumber(entry.dur) or 0) > 0 then
+                foundWorking = true
+                break
+            end
+        end
+    end
+    return foundAny and not foundWorking
+end
+
+local function calcRepairCost(costTbl, isPandai)
+    if type(costTbl) ~= "table" then return 0, {} end
+    local koin = math.floor(tonumber(costTbl.koin) or 0)
+    local bahan = {}
+    for k, v in pairs(costTbl.bahan or {}) do
+        bahan[k] = tonumber(v) or 0
+    end
+    if isPandai then
+        koin = math.floor(koin * 0.5)
+        for k, v in pairs(bahan) do
+            bahan[k] = math.max(1, math.ceil(v * 0.5))
+        end
+    end
+    return koin, bahan
+end
+
+local function hasRepairBahan(snap, bahanReq)
+    if type(bahanReq) ~= "table" then return true end
+    for itemId, butuh in pairs(bahanReq) do
+        local punya = (itemId == "SerpihanArwah")
+            and (tonumber(snap.serpihan) or 0)
+            or (tonumber(snap.bahan and snap.bahan[itemId]) or 0)
+        if punya < (tonumber(butuh) or 0) then
+            return false
+        end
+    end
+    return true
+end
+
+local function findStationModel(stasiun)
+    local kiosAktif = workspace:FindFirstChild("KiosAktif")
+    local myKios = kiosAktif and (
+        kiosAktif:FindFirstChild("Kios_" .. LocalPlayer.Name)
+        or kiosAktif:FindFirstChild("Kios_" .. tostring(LocalPlayer.UserId))
+    )
+    if not myKios then
+        myKios = workspace:FindFirstChild("Kios_" .. LocalPlayer.Name)
+    end
+    if not myKios then return nil, nil end
+    local modelFolder = myKios:FindFirstChild("Model")
+    local targetModel
+    if stasiun == "Tungku" then
+        local furnaceFolder = myKios:FindFirstChild("Furnace")
+        targetModel = (modelFolder and (modelFolder:FindFirstChild("FurnaceModel") or modelFolder:FindFirstChild("pFurnace")))
+            or (furnaceFolder and furnaceFolder:FindFirstChild("FurnaceModel"))
+            or myKios:FindFirstChild("FurnaceModel", true)
+            or myKios:FindFirstChild("pFurnace", true)
+    else
+        targetModel = (modelFolder and (modelFolder:FindFirstChild("Craft") or modelFolder:FindFirstChild("pCraft")))
+            or myKios:FindFirstChild("Craft", true)
+            or myKios:FindFirstChild("pCraft", true)
+    end
+    return targetModel, myKios
+end
+
+local function isToolEntryRepaired(snap, kunci, prevDur)
+    if not snap or type(snap.alat) ~= "table" then return false end
+    for _, e in ipairs(snap.alat) do
+        if e.kunci == kunci then
+            local d = tonumber(e.dur) or 0
+            local dm = tonumber(e.durMaks) or 0
+            if dm > 0 and (d >= dm or d > (prevDur or 0)) then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+-- Teleport ke stasiun (Craft / FurnaceModel), tunggu sinkron ke server (>= 1.2s), dan STAY di stasiun
+local function moveAndStayAtStation(root, stasiun, isActiveFn)
+    if not root or not root.Parent then return nil end
+    local didTeleport = false
+    local stationModel, myKios = findStationModel(stasiun)
+    if not stationModel and myKios then
+        local okP, pivot = pcall(function() return myKios:GetPivot() end)
+        if okP and pivot then
+            didTeleport = true
+            root.Anchored = true
+            instantTeleportTo(root, CFrame.new(pivot.Position + Vector3.new(0, 3, 0)))
+            task.spawn(function()
+                pcall(function() LocalPlayer:RequestStreamAroundAsync(pivot.Position) end)
+            end)
+            local t0 = os.clock()
+            while not stationModel and os.clock() - t0 < 2.0 do
+                stationModel = findStationModel(stasiun)
+                if stationModel then break end
+                task.wait(0.1)
+            end
+        end
+    end
+
+    local targetObj = stationModel or myKios
+    if not targetObj then
+        if root and root.Parent then root.Anchored = false end
+        return nil
+    end
+
+    local stationPos = getPromptWorldPos(targetObj, findBestPrompt(targetObj))
+    if not stationPos then
+        if root and root.Parent then root.Anchored = false end
+        return nil
+    end
+
+    local standPos = stationPos + Vector3.new(0, 2.5, 3)
+    local standCF = CFrame.lookAt(standPos, Vector3.new(stationPos.X, standPos.Y, stationPos.Z))
+
+    -- Jika jarak > 20 stud atau baru saja pre-teleport ke kios, sinkronkan posisi ke server (>= 1.2 detik)
+    if (root.Position - stationPos).Magnitude > 20 then
+        didTeleport = true
+        root.Anchored = true
+        instantTeleportTo(root, standCF)
+        task.spawn(function()
+            pcall(function() LocalPlayer:RequestStreamAroundAsync(stationPos) end)
+        end)
+        task.wait(0.35)
+    end
+    if root and root.Parent then
+        root.Anchored = false
+        if didTeleport then
+            instantTeleportTo(root, standCF)
+        end
+    end
+    if didTeleport or (root.Position - stationPos).Magnitude > 12 then
+        local settleSec = math.max(TELEPORT_DELAY + 1.0, 1.2)
+        local tSettle = os.clock()
+        while os.clock() - tSettle < settleSec do
+            if (isActiveFn and not isActiveFn()) or _G.RHubSessionToken ~= sessionToken then break end
+            if not root or not root.Parent then break end
+            if (root.Position - stationPos).Magnitude > 8 then
+                instantTeleportTo(root, standCF)
+            end
+            task.wait(0.1)
+        end
+    end
+    return standCF, stationPos, targetObj
+end
+
+local function tapStationPromptIfNeeded(targetObj)
+    if not targetObj then return end
+    local cp = findBestPrompt(targetObj)
+    if cp and cp.Enabled then
+        pcall(function()
+            cp:InputHoldBegin()
+            task.wait((tonumber(cp.HoldDuration) or 1) + 0.15)
+            cp:InputHoldEnd()
+            if fireproximityprompt then fireproximityprompt(cp) end
+        end)
+        task.wait(0.35)
+        for _, g in ipairs(PlayerGui:GetChildren()) do
+            if g:IsA("ScreenGui") and string.find(g.Name, "Tempa", 1, true) then
+                g.Enabled = false
+            end
+        end
+    end
+end
+
+local function checkAndAutoRepair(onlyJenis, forceRefresh)
+    if not _G.AlitHubAutoRepair then return false end
+    local snap = refreshTempaSnapshot(forceRefresh)
+    if not snap or type(snap.alat) ~= "table" then return false end
+
+    local char = LocalPlayer.Character
+    local root = char and char:FindFirstChild("HumanoidRootPart")
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    if not root or not hum or hum.Health <= 0 then return false end
+
+    local now = os.clock()
+    local koin = tonumber(snap.koin) or 0
+    local isPandai = (snap.pandai == true)
+
+    -- Cari tier tertinggi yang dimiliki per jenis (agar alat Kayu 0/250 tidak di-repair jika punya Besi/Arwah)
+    local function getToolTierNum(toolName)
+        local ln = string.lower(tostring(toolName or ""))
+        if string.find(ln, "arwah", 1, true) then return 3 end
+        if string.find(ln, "besi", 1, true) then return 2 end
+        return 1
+    end
+    local bestTierByType = { Batu = 0, Pohon = 0 }
+    for _, entry in ipairs(snap.alat) do
+        local ln = string.lower(tostring(entry.toolName or ""))
+        local tier = getToolTierNum(entry.toolName)
+        if string.find(ln, "beliung", 1, true) and tier > bestTierByType.Batu then
+            bestTierByType.Batu = tier
+        elseif string.find(ln, "kapak", 1, true) and tier > bestTierByType.Pohon then
+            bestTierByType.Pohon = tier
+        end
+    end
+
+    -- Kumpulkan dulu alat terbaik yang benar-benar butuh & mampu di-repair
+    local queue = {}
+    for _, entry in ipairs(snap.alat) do
+        local kunci = entry.kunci
+        local toolName = tostring(entry.toolName or "")
+        local lowerTN = string.lower(toolName)
+        local isPick = string.find(lowerTN, "beliung", 1, true) ~= nil
+        local isAxe = string.find(lowerTN, "kapak", 1, true) ~= nil
+        local jenisMatch = (onlyJenis == nil)
+            or (onlyJenis == "Batu" and isPick)
+            or (onlyJenis == "Pohon" and isAxe)
+        local jenisKey = isPick and "Batu" or "Pohon"
+        local isBestTier = getToolTierNum(toolName) >= (bestTierByType[jenisKey] or 1)
+
+        if kunci and (isPick or isAxe) and jenisMatch and isBestTier and (repairCooldown[kunci] or 0) <= now then
+            local dur = tonumber(entry.dur) or 0
+            local durMaks = tonumber(entry.durMaks) or 0
+            local pct = (durMaks > 0) and (dur / durMaks * 100) or 100
+            if durMaks > 0 and dur < durMaks and (dur <= 0 or pct <= REPAIR_THRESHOLD_PCT) then
+                local normKoin, normBahan = calcRepairCost(entry.repair, isPandai)
+                local darKoin = calcRepairCost(entry.darurat, isPandai)
+                local canNormal = (entry.repair ~= nil) and (koin >= normKoin) and hasRepairBahan(snap, normBahan)
+                local canDarurat = (entry.darurat ~= nil) and (koin >= darKoin)
+                if canNormal or canDarurat then
+                    table.insert(queue, { entry = entry, dur = dur, toolName = toolName, kunci = kunci })
+                end
+            end
+        end
+    end
+
+    if #queue == 0 then return false end
+
+    -- Pindah & STAY di meja Craft sebelum repair berjalan
+    setLiveStatus("Ke meja Craft...")
+    local standCF, stationPos, craftTargetObj = moveAndStayAtStation(root, "Meja", function()
+        return _G.AlitHubAutoRepair == true
+    end)
+    if not TempaAksiRemote then return false end
+
+    local repairedAny = false
+    for _, job in ipairs(queue) do
+        if not _G.AlitHubAutoRepair or _G.RHubSessionToken ~= sessionToken then break end
+        if not root or not root.Parent or not hum or hum.Health <= 0 then break end
+
+        local repaired = false
+        local attempts = 0
+        while not repaired and attempts < 8 and _G.AlitHubAutoRepair and _G.RHubSessionToken == sessionToken do
+            attempts += 1
+            if not root or not root.Parent or not hum or hum.Health <= 0 then break end
+
+            -- Pastikan avatar tetap stay di meja Craft sebelum repair berhasil
+            if standCF and stationPos and (root.Position - stationPos).Magnitude > 8 then
+                instantTeleportTo(root, standCF)
+                task.wait(0.6)
+            end
+
+            -- Jika setelah beberapa percobaan server masih menolak, buka prompt meja Craft sebentar
+            if attempts == 3 then
+                tapStationPromptIfNeeded(craftTargetObj)
+            end
+
+            snap = refreshTempaSnapshot(true) or snap
+            koin = tonumber(snap.koin) or koin
+            isPandai = (snap.pandai == true)
+
+            -- Cek apakah alat sudah pulih di snapshot terbaru
+            if isToolEntryRepaired(snap, job.kunci, job.dur) then
+                repaired = true
+                repairedAny = true
+                break
+            end
+
+            local normKoin, normBahan = calcRepairCost(job.entry.repair, isPandai)
+            local darKoin = calcRepairCost(job.entry.darurat, isPandai)
+            local canNormal = (job.entry.repair ~= nil) and (koin >= normKoin) and hasRepairBahan(snap, normBahan)
+            local canDarurat = (job.entry.darurat ~= nil) and (koin >= darKoin)
+
+            if not canNormal and not canDarurat then
+                setLiveStatus("Koin/Bahan repair kurang!")
+                repairCooldown[job.kunci] = os.clock() + 15
+                break
+            end
+
+            -- 1. Prioritaskan Repair Normal (koin + bahan)
+            if canNormal then
+                setLiveStatus(string.format("Repair Normal %s (%d)", job.toolName, attempts))
+                local okNorm, resNorm = pcall(function()
+                    return TempaAksiRemote:InvokeServer({ aksi = "perbaiki", kunci = job.kunci, darurat = false })
+                end)
+                if okNorm and type(resNorm) == "table" and resNorm.ok then
+                    repaired = true
+                    repairedAny = true
+                    if resNorm.state then tempaSnapshot = resNorm.state else lastSnapFetch = 0 end
+                    break
+                end
+            end
+
+            -- 2. Fallback Repair Darurat jika tidak punya bahan atau repair normal ditolak karena bahan
+            if not repaired and canDarurat then
+                -- Cek lagi ketersediaan bahan terbaru: hanya pakai Darurat jika memang tidak cukup bahan atau normal ditolak
+                local tryDarurat = (not canNormal)
+                if not tryDarurat then
+                    local freshSnap = refreshTempaSnapshot(true) or snap
+                    local _, fBahan = calcRepairCost(job.entry.repair, freshSnap.pandai == true)
+                    tryDarurat = not hasRepairBahan(freshSnap, fBahan)
+                end
+                if tryDarurat then
+                    setLiveStatus(string.format("Repair Darurat %s (%d)", job.toolName, attempts))
+                    local okDar, resDar = pcall(function()
+                        return TempaAksiRemote:InvokeServer({ aksi = "perbaiki", kunci = job.kunci, darurat = true })
+                    end)
+                    if okDar and type(resDar) == "table" and resDar.ok then
+                        repaired = true
+                        repairedAny = true
+                        if resDar.state then tempaSnapshot = resDar.state else lastSnapFetch = 0 end
+                        break
+                    end
+                end
+            end
+
+            -- Belum berhasil -> STAY di meja Craft, tunggu jeda lalu coba lagi
+            setLiveStatus(string.format("Stay di Craft (%d/8)...", attempts))
+            task.wait(0.85)
+        end
+
+        if repaired then
+            snap = refreshTempaSnapshot(true) or snap
+            setLiveStatus("Repair OK: " .. job.toolName)
+            task.wait(0.35)
+        else
+            repairCooldown[job.kunci] = os.clock() + 10
+        end
+    end
+
+    if repairedAny then
+        setLiveStatus("Repair Selesai! Lanjut...")
+        task.wait(0.3)
+    end
+    return repairedAny
+end
+
+-- [[ SISTEM AUTO CRAFT (OLAH DI Craft & LEBUR DI FurnaceModel + ANTRIAN BATCH) ]]
+local function getStationQueueInfo(snap, stasiun)
+    local antrian = (snap and snap.antrian and snap.antrian[stasiun]) or {}
+    local slotMaks = (snap and snap.slot and tonumber(snap.slot[stasiun])) or ((stasiun == "Meja") and 2 or 1)
+    return antrian, slotMaks, (#antrian < slotMaks)
+end
+
+local function hasCraftMaterials(snap, rec, qty)
+    if not snap or not rec then return false end
+    qty = math.clamp(math.floor(tonumber(qty) or 1), 1, rec.maksBatch or 100)
+    for itemId, reqPerUnit in pairs(rec.bahan or {}) do
+        local punya = (itemId == "SerpihanArwah")
+            and (tonumber(snap.serpihan) or 0)
+            or (tonumber(snap.bahan and snap.bahan[itemId]) or 0)
+        if punya < (reqPerUnit * qty) then
+            return false
+        end
+    end
+    if rec.serpihan and (tonumber(snap.serpihan) or 0) < (rec.serpihan * qty) then
+        return false
+    end
+    if rec.pusaka then
+        local punyaPusaka = tonumber(snap.pusaka and snap.pusaka[rec.pusaka]) or 0
+        if (punyaPusaka - 1) < qty then
+            return false
+        end
+    end
+    return true
+end
+
+local function checkAndAutoCraft(forceRefresh)
+    if not _G.AlitHubAutoCraftActive or #SelectedAutoCraft == 0 then return false end
+    local snap = refreshTempaSnapshot(forceRefresh)
+    if not snap then return false end
+
+    local char = LocalPlayer.Character
+    local root = char and char:FindFirstChild("HumanoidRootPart")
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    if not root or not hum or hum.Health <= 0 then return false end
+
+    local now = os.clock()
+    local workStations = {}
+    for _, recId in ipairs(SelectedAutoCraft) do
+        local rec = AUTO_CRAFT_BY_ID[recId]
+        if rec and (autoCraftCooldown[recId] or 0) <= now then
+            if not (rec.stasiun == "Tungku" and not snap.tungku) then
+                local antrian, _, hasSpace = getStationQueueInfo(snap, rec.stasiun)
+                local hasReadyClaim = false
+                for _, item in ipairs(antrian) do
+                    if item.status == "siap" and (item.jenis == "olah" or item.jenis == "lebur") then
+                        hasReadyClaim = true
+                        break
+                    end
+                end
+                local batch = math.clamp(math.floor(CraftBatches[recId] or rec.defaultBatch or 1), 1, rec.maksBatch or 100)
+                if hasReadyClaim or (hasSpace and hasCraftMaterials(snap, rec, batch)) then
+                    workStations[rec.stasiun] = workStations[rec.stasiun] or {}
+                    table.insert(workStations[rec.stasiun], rec)
+                end
+            end
+        end
+    end
+
+    if not workStations.Meja and not workStations.Tungku then
+        return false
+    end
+
+    local craftedAny = false
+    for _, stasiun in ipairs({"Meja", "Tungku"}) do
+        local jobs = workStations[stasiun]
+        if jobs and #jobs > 0 and _G.AlitHubAutoCraftActive and _G.RHubSessionToken == sessionToken then
+            local stationLabel = (stasiun == "Tungku") and "Tungku" or "Craft"
+            setLiveStatus("Ke " .. stationLabel .. "...")
+            local standCF, stationPos, stationObj = moveAndStayAtStation(root, stasiun, function()
+                return _G.AlitHubAutoCraftActive == true
+            end)
+
+            if TempaAksiRemote and root and root.Parent and hum and hum.Health > 0 then
+                snap = refreshTempaSnapshot(true) or snap
+
+                local antrianNow = (snap.antrian and snap.antrian[stasiun]) or {}
+                for _, item in ipairs(antrianNow) do
+                    if item.status == "siap" and (item.jenis == "olah" or item.jenis == "lebur") and item.id ~= nil then
+                        pcall(function()
+                            return TempaAksiRemote:InvokeServer({ aksi = "buka", stasiun = stasiun, id = item.id })
+                        end)
+                        task.wait(0.2)
+                    end
+                end
+                snap = refreshTempaSnapshot(true) or snap
+
+                local _, slotMaks, hasSpace = getStationQueueInfo(snap, stasiun)
+                local passGuard = 0
+                while hasSpace and passGuard < slotMaks and _G.AlitHubAutoCraftActive and _G.RHubSessionToken == sessionToken do
+                    passGuard += 1
+                    local queuedOneThisPass = false
+
+                    for _, rec in ipairs(jobs) do
+                        if not _G.AlitHubAutoCraftActive or _G.RHubSessionToken ~= sessionToken then break end
+                        local antrianCur, _, spaceCur = getStationQueueInfo(snap, stasiun)
+                        if not spaceCur then break end
+
+                        local batch = math.clamp(math.floor(CraftBatches[rec.id] or rec.defaultBatch or 1), 1, rec.maksBatch or 100)
+                        if (autoCraftCooldown[rec.id] or 0) <= os.clock() and hasCraftMaterials(snap, rec, batch) then
+                            local attempts = 0
+                            local queued = false
+                            local prevCount = #antrianCur
+
+                            while not queued and attempts < 8 and _G.AlitHubAutoCraftActive and _G.RHubSessionToken == sessionToken do
+                                attempts += 1
+                                if not root or not root.Parent or not hum or hum.Health <= 0 then break end
+
+                                if standCF and stationPos and (root.Position - stationPos).Magnitude > 8 then
+                                    instantTeleportTo(root, standCF)
+                                    task.wait(0.6)
+                                end
+                                if attempts == 3 then
+                                    tapStationPromptIfNeeded(stationObj)
+                                end
+
+                                setLiveStatus(string.format("%s x%d (%d)", rec.nama, batch, attempts))
+                                local okA, resA = pcall(function()
+                                    return TempaAksiRemote:InvokeServer({ aksi = "antre", resep = rec.id, jumlah = batch })
+                                end)
+                                if okA and type(resA) == "table" and resA.ok then
+                                    queued = true
+                                    craftedAny = true
+                                    queuedOneThisPass = true
+                                    if resA.state then
+                                        tempaSnapshot = resA.state
+                                        lastSnapFetch = os.clock()
+                                        snap = resA.state
+                                    else
+                                        snap = refreshTempaSnapshot(true) or snap
+                                    end
+                                    break
+                                end
+
+                                snap = refreshTempaSnapshot(true) or snap
+                                local antrianAfter, _, spaceAfter = getStationQueueInfo(snap, stasiun)
+                                if #antrianAfter > prevCount then
+                                    queued = true
+                                    craftedAny = true
+                                    queuedOneThisPass = true
+                                    break
+                                elseif not spaceAfter or not hasCraftMaterials(snap, rec, batch) then
+                                    autoCraftCooldown[rec.id] = os.clock() + 5
+                                    break
+                                end
+
+                                setLiveStatus(string.format("Stay di %s (%d/8)...", stationLabel, attempts))
+                                task.wait(0.85)
+                            end
+
+                            if queued then
+                                setLiveStatus(string.format("Masuk antrian: %s x%d", rec.nama, batch))
+                                task.wait(0.3)
+                            else
+                                autoCraftCooldown[rec.id] = os.clock() + 6
+                            end
+                        end
+                    end
+
+                    if not queuedOneThisPass then break end
+                    _, slotMaks, hasSpace = getStationQueueInfo(snap, stasiun)
+                end
+            end
+        end
+    end
+
+    if craftedAny then
+        setLiveStatus("Craft aktif! Lanjut farm...")
+        task.wait(0.25)
+    end
+    return craftedAny
+end
+
+-- Mencari tool terbaik di Character / Backpack tanpa yield
+local function findBestTool(priorityList, targetJenis)
+    local char = LocalPlayer.Character
+    local bp = LocalPlayer:FindFirstChild("Backpack")
+    if not char then return nil end
+
+    local fallbackBroken = nil
+    for _, toolName in ipairs(priorityList) do
+        local candidate = char:FindFirstChild(toolName) or (bp and bp:FindFirstChild(toolName))
+        if candidate and candidate:IsA("Tool") then
+            if not isToolBrokenInSnap(candidate) then
+                return candidate
+            elseif not fallbackBroken then
+                fallbackBroken = candidate
+            end
+        end
+    end
+
+    -- Fallback berdasarkan atribut AlatTambang + Jenis + Tier tertinggi, lalu fallback nama
+    local keyword = (targetJenis == "Batu") and "beliung" or "kapak"
+    local bestTool, bestScore = nil, -1
+    local function scanContainer(container)
+        if not container then return end
+        for _, item in ipairs(container:GetChildren()) do
+            if item:IsA("Tool") then
+                local isAttrMatch = item:GetAttribute("AlatTambang") and item:GetAttribute("Jenis") == targetJenis
+                local lowerName = string.lower(item.Name)
+                local isNameMatch = string.find(lowerName, keyword, 1, true) ~= nil
+                if isAttrMatch or isNameMatch then
+                    local score = tonumber(item:GetAttribute("Tier")) or 0
+                    if string.find(lowerName, "arwah", 1, true) then
+                        score = math.max(score, 3)
+                    elseif string.find(lowerName, "besi", 1, true) then
+                        score = math.max(score, 2)
+                    elseif string.find(lowerName, "kayu", 1, true) then
+                        score = math.max(score, 1)
+                    end
+                    if isToolBrokenInSnap(item) then
+                        score = score - 100
+                    end
+                    if score > bestScore then
+                        bestScore = score
+                        bestTool = item
+                    end
+                end
+            end
+        end
+    end
+    scanContainer(char)
+    scanContainer(bp)
+    return bestTool or fallbackBroken
+end
+
+local function equipBestTool(priorityList, targetJenis)
+    local char = LocalPlayer.Character
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    if not char or not hum then return nil end
+    local bestTool = findBestTool(priorityList, targetJenis)
+    if bestTool then
+        if bestTool.Parent ~= char then
+            hum:EquipTool(bestTool)
+            task.wait(0.05)
+        end
+        return bestTool
+    end
+    return nil
+end
+
+local function waitForPromptReady(obj, preferredName, pos, timeoutSec)
+    local prompt = findBestPrompt(obj, preferredName)
+    if prompt and prompt.Enabled then
+        return prompt
+    end
+    if pos then
+        task.spawn(function()
+            pcall(function()
+                LocalPlayer:RequestStreamAroundAsync(pos)
+            end)
+        end)
+    end
+    local t0 = os.clock()
+    local limit = timeoutSec or 1.0
+    while os.clock() - t0 < limit do
+        prompt = findBestPrompt(obj, preferredName)
+        if prompt and prompt.Enabled then
+            return prompt
+        end
+        task.wait(0.05)
+    end
+    return findBestPrompt(obj, preferredName)
+end
+
+-- Teleport + Opsi Anchor & Extra Hold E (SpawnBahan: tanpa Anchor +1s, CraftFarm: Anchor + trigger cepat)
+local function aimTeleportAndTrigger(root, standCF, prompt, lookPos, keepAnchoredAfter, useAnchor, extraHoldSec)
+    if not root or not root.Parent or not prompt or not prompt.Enabled or not lookPos then
+        return false
+    end
+
+    local shownCount, trigCount, endedCount = 0, 0, 0
+    local cShown = prompt.PromptShown:Connect(function() shownCount += 1 end)
+    local cTrig = prompt.Triggered:Connect(function() trigCount += 1 end)
+    local cEnded = prompt.PromptButtonHoldEnded:Connect(function() endedCount += 1 end)
+
+    local cam = workspace.CurrentCamera
+    local camOffset = (standCF.Position - lookPos)
+    local horiz = Vector3.new(camOffset.X, 0, camOffset.Z)
+    if horiz.Magnitude < 0.5 then
+        horiz = Vector3.new(0, 0, 5)
+    else
+        horiz = horiz.Unit * 5
+    end
+    local camPos = standCF.Position + Vector3.new(horiz.X, 3.5, horiz.Z)
+
+    local camConn = RunService.RenderStepped:Connect(function()
+        if cam and cam.Parent then
+            cam.CFrame = CFrame.lookAt(camPos, lookPos)
+        end
+    end)
+
+    local doAnchor = (useAnchor == true)
+    local holdExtra = tonumber(extraHoldSec)
+    local waitUntilEnded = (holdExtra == nil)
+
+    local ok, err = pcall(function()
+        if doAnchor then
+            root.Anchored = true
+        elseif root.Anchored and not keepAnchoredAfter then
+            root.Anchored = false
+        end
+        instantTeleportTo(root, standCF)
+
+        local waitDelay = math.max(TELEPORT_DELAY, 0.15)
+        local tStart = os.clock()
+        while (os.clock() - tStart < waitDelay or (shownCount == 0 and os.clock() - tStart < 0.6)) do
+            if _G.RHubSessionToken ~= sessionToken or not prompt.Parent or not prompt.Enabled then break end
+            task.wait(0.03)
+        end
+
+        if prompt.Parent and prompt.Enabled then
+            local holdDur = tonumber(prompt.HoldDuration) or 0.5
+            local maxHold = holdExtra and (holdDur + holdExtra) or math.max(holdDur + 0.35, 0.55)
+            prompt:InputHoldBegin()
+            local tHold = os.clock()
+            while trigCount == 0 and (not waitUntilEnded or endedCount == 0) and (os.clock() - tHold) < maxHold do
+                if _G.RHubSessionToken ~= sessionToken or not prompt.Parent or not prompt.Enabled then break end
+                task.wait(0.03)
+            end
+            prompt:InputHoldEnd()
+            task.wait(0.05)
+
+            if trigCount == 0 and prompt.Parent and prompt.Enabled and fireproximityprompt then
+                pcall(function() fireproximityprompt(prompt) end)
+                task.wait(0.08)
+            end
+        end
+    end)
+
+    camConn:Disconnect()
+    cShown:Disconnect()
+    cTrig:Disconnect()
+    cEnded:Disconnect()
+
+    if not keepAnchoredAfter and root and root.Parent then
+        root.Anchored = false
+        root.AssemblyLinearVelocity = Vector3.zero
+    end
+
+    if not ok then
+        warn("[R-HUB] Trigger error:", err)
+    end
+    return trigCount > 0 or serverAutoSwinging
+end
+
+-- BYPASS AFK KICK PROTECTOR
+LocalPlayer.Idled:Connect(function()
+    if _G.RHubSessionToken == sessionToken and (_G.AlitHubFarmActive or _G.AlitHubCraftActive or _G.AlitHubAutoCraftActive or _G.AlitHubRestockActive or _G.AlitHubPigActive) then
+        local vu = game:GetService("VirtualUser")
+        pcall(function()
+            vu:Button2Down(Vector2.new(0, 0), workspace.CurrentCamera.CFrame)
+            task.wait(0.5)
+            vu:Button2Up(Vector2.new(0, 0), workspace.CurrentCamera.CFrame)
+        end)
+    end
+end)
+
+local function runSafeSection(label, root, fn)
+    local ok, err = xpcall(fn, debug.traceback)
+    if not ok then
+        warn("[R-HUB] " .. label .. " error:", err)
+        if root and root.Parent then
+            pcall(function() root.Anchored = false end)
+        end
+    end
+end
+
+task.spawn(function()
+    while _G.RHubSessionToken == sessionToken do
+        task.wait(0.1)
+        local char = LocalPlayer.Character
+        local root = char and char:FindFirstChild("HumanoidRootPart")
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+
+        -- 1. AUTO FARM SPAWNBAHAN (Target terdekat lebih dulu)
+        if _G.AlitHubFarmActive and root and hum and hum.Health > 0 then
+            runSafeSection("AutoFarm", root, function()
+                if #SelectedTargets == 0 then
+                    setLiveStatus("Pilih target SpawnBahan!")
+                else
+                    local folder = workspace:FindFirstChild("SpawnBahan")
+                    if folder then
+                        local stats = { scanned = 0 }
+                        local matches = collectMatching(folder, SelectedTargets, {}, stats)
+                        local bestObj, bestPrompt, bestPos, bestScore = nil, nil, nil, math.huge
+
+                        for _, obj in ipairs(matches) do
+                            local prompt = findBestPrompt(obj, "AmbilPrompt")
+                            local pos = getPromptWorldPos(obj, prompt)
+                            if pos then
+                                local dist = (pos - root.Position).Magnitude
+                                -- Prioritaskan yang promptnya sudah Enabled, namun tetap pilih yang terdekat jika belum ter-stream
+                                local score = dist + ((prompt and prompt.Enabled) and 0 or 50000)
+                                if score < bestScore then
+                                    bestScore = score
+                                    bestObj = obj
+                                    bestPrompt = prompt
+                                    bestPos = pos
+                                end
+                            end
+                        end
+
+                        if bestObj and bestPos and _G.AlitHubFarmActive then
+                            setLiveStatus("Farming " .. bestObj.Name)
+                            local standCF = CFrame.new(bestPos + Vector3.new(0, 2, 0))
+                            root.Anchored = false
+                            instantTeleportTo(root, standCF)
+                            bestPrompt = waitForPromptReady(bestObj, "AmbilPrompt", bestPos, 0.9)
+                            if bestPrompt and bestPrompt.Enabled then
+                                local lookPos = getPromptWorldPos(bestObj, bestPrompt) or bestPos
+                                aimTeleportAndTrigger(root, standCF, bestPrompt, lookPos, false, false, 1.0)
+                                task.wait(MASA_TUNGGU)
+                            else
+                                if root and root.Parent then root.Anchored = false end
+                                setLiveStatus("Farm: prompt nonaktif")
+                            end
+                        elseif #matches == 0 and _G.AlitHubFarmActive then
+                            setLiveStatus(string.format("Farm: 0 cocok (isi: %d)", stats.scanned))
+                        elseif _G.AlitHubFarmActive then
+                            setLiveStatus("Menunggu SpawnBahan...")
+                        end
+                    else
+                        setLiveStatus("SpawnBahan tdk ada")
+                    end
+                end
+            end)
+        end
+
+        -- 2. AUTO CRAFT FARM (BATU & POHON DI workspace.BahanCraft)
+        if _G.AlitHubCraftActive and root and hum and hum.Health > 0 then
+            runSafeSection("CraftFarm", root, function()
+                if #SelectedCraft == 0 then
+                    setLiveStatus("Pilih batu/pohon!")
+                else
+                    findTambangFx()
+                    local craftFolder = workspace:FindFirstChild("BahanCraft")
+                    if craftFolder then
+                        local stats = { scanned = 0 }
+                        local matches = collectMatching(craftFolder, SelectedCraft, {}, stats)
+                        local bestNode, bestPrompt, bestPos, bestJenis, bestOrder, bestTool = nil, nil, nil, nil, nil, nil
+                        local bestScore = math.huge
+                        local missingJenis = nil
+                        local tumbangCount = 0
+
+                        for _, obj in ipairs(matches) do
+                            if obj:GetAttribute("Tumbang") == true then
+                                tumbangCount += 1
+                            else
+                                local prompt = findBestPrompt(obj, "TebangPrompt")
+                                local nodePos = getPromptWorldPos(obj, prompt)
+                                if nodePos then
+                                    local jenis = obj:GetAttribute("Jenis") or (string.find(string.lower(obj.Name), "batu", 1, true) and "Batu" or "Pohon")
+                                    local toolOrder = (jenis == "Batu") and PICKAXE_ORDER or AXE_ORDER
+                                    local tool = findBestTool(toolOrder, jenis)
+                                    if tool then
+                                        local dist = (nodePos - root.Position).Magnitude
                                         local score = dist + ((prompt and prompt.Enabled) and 0 or 50000)
                                         if score < bestScore then
                                             bestScore = score
