@@ -1,4 +1,5 @@
 -- [[ R-HUB - TELEPORT INSTAN + CRAFT FARM (BahanCraft) + RESTOCK & PIG FARM + REJOIN ]]
+-- Anti-AFK diterapkan (VirtualUser CaptureController + ClickButton2, toggle di tab MISC)
 if not game:IsLoaded() then game.Loaded:Wait() end
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -17,6 +18,7 @@ _G.AlitHubAutoCraftActive = false
 _G.AlitHubRestockActive = false
 _G.AlitHubPigActive = false
 _G.AlitHubAutoRepair = false
+local antiAfkEnabled = true
 local sessionToken = {}
 _G.RHubSessionToken = sessionToken
 task.wait(0.1)
@@ -39,7 +41,6 @@ local CRAFT_MAPPING = {
     ["Pohon Kecil"] = "PohonKecil"
 }
 
--- Prioritas kualitas tool tertinggi ke terendah (Arwah -> Besi -> Kayu)
 local PICKAXE_ORDER = {"BeliungArwahL", "BeliungArwah", "BeliungBesi", "BeliungKayu"}
 local AXE_ORDER = {"KapakArwahL", "KapakArwah", "KapakBesi", "KapakKayu"}
 
@@ -94,7 +95,6 @@ local MASA_TUNGGU = 2.5
 local REPAIR_THRESHOLD_PCT = 25
 local liveStatusText = "Idle"
 
--- [[ DETEKSI REMOTE TambangFx & Tempa VIA ATRIBUT LID (TANPA require RemoteRegistry) ]]
 local TambangFxRemote = nil
 local TempaAksiRemote = nil
 local TempaStateRemote = nil
@@ -165,8 +165,6 @@ ReplicatedStorage.DescendantAdded:Connect(function(desc)
         hookTempaState(desc)
     end
 end)
-
--- [[ PALET TEMA R-HUB ]]
 local THEME = {
     BgMain      = Color3.fromRGB(12, 12, 14),
     BgCard      = Color3.fromRGB(22, 22, 26),
@@ -187,9 +185,7 @@ local function addStroke(parent, color, thickness)
         local stroke = Instance.new("UIStroke")
         stroke.Color = color
         stroke.Thickness = thickness or 1
-        pcall(function()
-            stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-        end)
+        pcall(function() stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border end)
         stroke.Parent = parent
         return stroke
     end)
@@ -204,12 +200,9 @@ local function addCorner(parent, radius)
 end
 
 local function clearTable(t)
-    for i = #t, 1, -1 do
-        t[i] = nil
-    end
+    for i = #t, 1, -1 do t[i] = nil end
 end
 
--- [[ UI R-HUB ]]
 local ScreenGui = Instance.new("ScreenGui")
 ScreenGui.Name = "RHubUI"
 ScreenGui.Parent = PlayerGui
@@ -245,7 +238,6 @@ pcall(function()
     end
 end)
 
--- Top Header Bar (Area Drag Window)
 local TopBar = Instance.new("Frame")
 TopBar.Name = "TopBar"
 TopBar.Parent = MainFrame
@@ -284,8 +276,6 @@ MiniButton.TextSize = 16
 MiniButton.AutoButtonColor = false
 addCorner(MiniButton, 6)
 addStroke(MiniButton, THEME.StrokeMuted, 1)
-
--- [[ FLOATING BUTTON DENGAN ICON BABI LUCU ]]
 local FloatingPigBtn = Instance.new("TextButton")
 FloatingPigBtn.Name = "FloatingPigBtn"
 FloatingPigBtn.Parent = ScreenGui
@@ -315,7 +305,6 @@ local function makeEar(posX, rot)
     ear.BorderSizePixel = 0
     ear.ZIndex = 1
     addCorner(ear, 5)
-
     local inner = Instance.new("Frame")
     inner.Parent = ear
     inner.BackgroundColor3 = Color3.fromRGB(220, 95, 135)
@@ -346,7 +335,6 @@ local function makeEye(posX)
     eye.BorderSizePixel = 0
     eye.ZIndex = 4
     addCorner(eye, 3)
-
     local shine = Instance.new("Frame")
     shine.Parent = eye
     shine.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
@@ -396,7 +384,6 @@ end
 makeNostril(4)
 makeNostril(9)
 
--- [[ BODY LAYOUT ]]
 local BodyFrame = Instance.new("Frame")
 BodyFrame.Name = "BodyFrame"
 BodyFrame.Parent = MainFrame
@@ -435,7 +422,6 @@ RightArea.Position = UDim2.new(0, SIDEBAR_W + 1, 0, 0)
 RightArea.Size = UDim2.new(1, -(SIDEBAR_W + 1), 1, 0)
 RightArea.ClipsDescendants = true
 
--- Top Pill Bar
 local PillBar = Instance.new("Frame")
 PillBar.Name = "PillBar"
 PillBar.Parent = RightArea
@@ -449,14 +435,12 @@ PillLayout.VerticalAlignment = Enum.VerticalAlignment.Center
 PillLayout.SortOrder = Enum.SortOrder.LayoutOrder
 PillLayout.Padding = UDim.new(0, 4)
 
--- Content Inner
 local ContentInner = Instance.new("Frame")
 ContentInner.Name = "ContentInner"
 ContentInner.Parent = RightArea
 ContentInner.BackgroundTransparency = 1
 ContentInner.Position = UDim2.new(0, 10, 0, 42)
 ContentInner.Size = UDim2.new(1, -20, 1, -50)
-
 local DelayHeaderBtn = Instance.new("TextButton")
 DelayHeaderBtn.Parent = ContentInner
 DelayHeaderBtn.BackgroundColor3 = THEME.BgMain
@@ -513,7 +497,6 @@ local function createDelayRow(labelStr, defaultVal, posY, onChanged)
     row.BackgroundTransparency = 1
     row.Position = UDim2.new(0, 0, 0, posY)
     row.Size = UDim2.new(1, 0, 0, 24)
-
     local lbl = Instance.new("TextLabel")
     lbl.Parent = row
     lbl.BackgroundTransparency = 1
@@ -524,7 +507,6 @@ local function createDelayRow(labelStr, defaultVal, posY, onChanged)
     lbl.TextColor3 = THEME.TextMuted
     lbl.TextSize = 11
     lbl.TextXAlignment = Enum.TextXAlignment.Left
-
     local box = Instance.new("TextBox")
     box.Parent = row
     box.BackgroundColor3 = THEME.BgCard
@@ -537,7 +519,6 @@ local function createDelayRow(labelStr, defaultVal, posY, onChanged)
     box.ClearTextOnFocus = false
     addCorner(box, 5)
     addStroke(box, THEME.StrokeMuted, 1)
-
     box.FocusLost:Connect(function()
         local num = tonumber(box.Text)
         if num and num >= 0 then
@@ -645,7 +626,6 @@ local function createMiscRow(title, btnText, callback, accentColor)
     card.Size = UDim2.new(1, -2, 0, 32)
     addCorner(card, 6)
     addStroke(card, THEME.StrokeMuted, 1)
-
     local lbl = Instance.new("TextLabel")
     lbl.Parent = card
     lbl.BackgroundTransparency = 1
@@ -656,7 +636,6 @@ local function createMiscRow(title, btnText, callback, accentColor)
     lbl.TextColor3 = THEME.TextWhite
     lbl.TextSize = 11
     lbl.TextXAlignment = Enum.TextXAlignment.Left
-
     local btn = Instance.new("TextButton")
     btn.Parent = card
     btn.BackgroundColor3 = accentColor or THEME.BgMain
@@ -673,7 +652,6 @@ local function createMiscRow(title, btnText, callback, accentColor)
     return card, btn
 end
 
--- Bottom Bar
 local BottomBar = Instance.new("Frame")
 BottomBar.Name = "BottomBar"
 BottomBar.Parent = ContentInner
@@ -736,8 +714,6 @@ ClearBtn.TextSize = 10
 ClearBtn.AutoButtonColor = false
 addCorner(ClearBtn, 12)
 addStroke(ClearBtn, THEME.StrokeMuted, 1)
-
--- [[ KONTROL TAB & ITEM LIST ]]
 local currentTab = "FARM"
 local delayExpanded = false
 local sidebarButtons = {}
@@ -1076,34 +1052,6 @@ GearPill.Activated:Connect(function()
     delayExpanded = not delayExpanded
     refreshDelayLayout()
 end)
-
--- [[ MISC TAB ITEMS (TERMASUK FITUR REJOIN AVATAR) ]]
-createMiscRow("Rejoin Server (Rejoin Avatar)", "REJOIN", function(btn)
-    btn.Text = "REJOINING..."
-    setLiveStatus("Rejoining server...")
-    local ok, err = pcall(function()
-        if game.PlaceId == 0 then
-            error("PlaceId = 0 (Studio local)")
-        end
-        if #Players:GetPlayers() <= 1 or game.JobId == "" then
-            TeleportService:Teleport(game.PlaceId, LocalPlayer)
-        else
-            TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, LocalPlayer)
-        end
-    end)
-    if not ok then
-        local ok2 = pcall(function()
-            if game.PlaceId ~= 0 then
-                TeleportService:Teleport(game.PlaceId, LocalPlayer)
-            end
-        end)
-        if not ok2 then
-            btn.Text = "REJOIN"
-            setLiveStatus("Rejoin gagal: " .. tostring(err))
-        end
-    end
-end, THEME.GoldItem)
-
 local syncRepairUI
 local _, MiscRepairBtn = createMiscRow("Auto Repair Tools (Normal -> Darurat)", "OFF", function()
     _G.AlitHubAutoRepair = not _G.AlitHubAutoRepair
@@ -1131,8 +1079,38 @@ RepairToggleBtn.Activated:Connect(function()
     syncRepairUI()
 end)
 
+createMiscRow("Rejoin Server (Rejoin Avatar)", "REJOIN", function(btn)
+    btn.Text = "REJOINING..."
+    setLiveStatus("Rejoining server...")
+    local ok, err = pcall(function()
+        if game.PlaceId == 0 then
+            error("PlaceId = 0 (Studio local)")
+        end
+        if #Players:GetPlayers() <= 1 or game.JobId == "" then
+            TeleportService:Teleport(game.PlaceId, LocalPlayer)
+        else
+            TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, LocalPlayer)
+        end
+    end)
+    if not ok then
+        local ok2 = pcall(function()
+            if game.PlaceId ~= 0 then
+                TeleportService:Teleport(game.PlaceId, LocalPlayer)
+            end
+        end)
+        if not ok2 then
+            btn.Text = "REJOIN"
+            setLiveStatus("Rejoin gagal: " .. tostring(err))
+        end
+    end
+end, THEME.GoldItem)
+
 createMiscRow("Anti-AFK Kick Protection", "ACTIVE", function(btn)
-    btn.Text = "ACTIVE"
+    antiAfkEnabled = not antiAfkEnabled
+    btn.Text = antiAfkEnabled and "ACTIVE" or "OFF"
+    btn.BackgroundColor3 = antiAfkEnabled and THEME.Accent or THEME.BgInput
+    btn.TextColor3 = antiAfkEnabled and THEME.TextDark or THEME.TextSecondary
+    setLiveStatus(antiAfkEnabled and "Anti-AFK ON" or "Anti-AFK OFF")
 end)
 
 createMiscRow("Toggle Delay Settings Panel", "OPEN / CLOSE", function()
@@ -1304,7 +1282,6 @@ end)
 refreshDelayLayout()
 syncRepairUI()
 switchTab("FARM")
-
 -- [[ LOGIKA HELPER FARMING ]]
 local function normalizeName(str)
     return string.lower((tostring(str or ""):gsub("[%s_]+", "")))
@@ -1399,8 +1376,7 @@ local function getPromptWorldPos(obj, prompt)
     end
     return nil
 end
-
--- [[ SISTEM AUTO REPAIR ALAT (PRIORITAS NORMAL + BAHAN -> FALLBACK DARURAT KOIN SAJA) ]]
+-- [[ SISTEM AUTO REPAIR ALAT ]]
 local function refreshTempaSnapshot(forceRefresh)
     findTempaRemotes()
     if not TempaAksiRemote then return tempaSnapshot end
@@ -1505,7 +1481,6 @@ local function isToolEntryRepaired(snap, kunci, prevDur)
     end
     return false
 end
-
 -- Teleport ke stasiun (Craft / FurnaceModel), tunggu sinkron ke server (>= 1.2s), dan STAY di stasiun
 local function moveAndStayAtStation(root, stasiun, isActiveFn)
     if not root or not root.Parent then return nil end
@@ -1544,7 +1519,6 @@ local function moveAndStayAtStation(root, stasiun, isActiveFn)
     local standPos = stationPos + Vector3.new(0, 2.5, 3)
     local standCF = CFrame.lookAt(standPos, Vector3.new(stationPos.X, standPos.Y, stationPos.Z))
 
-    -- Jika jarak > 20 stud atau baru saja pre-teleport ke kios, sinkronkan posisi ke server (>= 1.2 detik)
     if (root.Position - stationPos).Magnitude > 20 then
         didTeleport = true
         root.Anchored = true
@@ -1608,7 +1582,6 @@ local function checkAndAutoRepair(onlyJenis, forceRefresh)
     local koin = tonumber(snap.koin) or 0
     local isPandai = (snap.pandai == true)
 
-    -- Cari tier tertinggi yang dimiliki per jenis (agar alat Kayu 0/250 tidak di-repair jika punya Besi/Arwah)
     local function getToolTierNum(toolName)
         local ln = string.lower(tostring(toolName or ""))
         if string.find(ln, "arwah", 1, true) then return 3 end
@@ -1626,7 +1599,6 @@ local function checkAndAutoRepair(onlyJenis, forceRefresh)
         end
     end
 
-    -- Kumpulkan dulu alat terbaik yang benar-benar butuh & mampu di-repair
     local queue = {}
     for _, entry in ipairs(snap.alat) do
         local kunci = entry.kunci
@@ -1658,7 +1630,6 @@ local function checkAndAutoRepair(onlyJenis, forceRefresh)
 
     if #queue == 0 then return false end
 
-    -- Pindah & STAY di meja Craft sebelum repair berjalan
     setLiveStatus("Ke meja Craft...")
     local standCF, stationPos, craftTargetObj = moveAndStayAtStation(root, "Meja", function()
         return _G.AlitHubAutoRepair == true
@@ -1676,13 +1647,11 @@ local function checkAndAutoRepair(onlyJenis, forceRefresh)
             attempts += 1
             if not root or not root.Parent or not hum or hum.Health <= 0 then break end
 
-            -- Pastikan avatar tetap stay di meja Craft sebelum repair berhasil
             if standCF and stationPos and (root.Position - stationPos).Magnitude > 8 then
                 instantTeleportTo(root, standCF)
                 task.wait(0.6)
             end
 
-            -- Jika setelah beberapa percobaan server masih menolak, buka prompt meja Craft sebentar
             if attempts == 3 then
                 tapStationPromptIfNeeded(craftTargetObj)
             end
@@ -1691,7 +1660,6 @@ local function checkAndAutoRepair(onlyJenis, forceRefresh)
             koin = tonumber(snap.koin) or koin
             isPandai = (snap.pandai == true)
 
-            -- Cek apakah alat sudah pulih di snapshot terbaru
             if isToolEntryRepaired(snap, job.kunci, job.dur) then
                 repaired = true
                 repairedAny = true
@@ -1709,7 +1677,6 @@ local function checkAndAutoRepair(onlyJenis, forceRefresh)
                 break
             end
 
-            -- 1. Prioritaskan Repair Normal (koin + bahan)
             if canNormal then
                 setLiveStatus(string.format("Repair Normal %s (%d)", job.toolName, attempts))
                 local okNorm, resNorm = pcall(function()
@@ -1723,9 +1690,7 @@ local function checkAndAutoRepair(onlyJenis, forceRefresh)
                 end
             end
 
-            -- 2. Fallback Repair Darurat jika tidak punya bahan atau repair normal ditolak karena bahan
             if not repaired and canDarurat then
-                -- Cek lagi ketersediaan bahan terbaru: hanya pakai Darurat jika memang tidak cukup bahan atau normal ditolak
                 local tryDarurat = (not canNormal)
                 if not tryDarurat then
                     local freshSnap = refreshTempaSnapshot(true) or snap
@@ -1746,7 +1711,6 @@ local function checkAndAutoRepair(onlyJenis, forceRefresh)
                 end
             end
 
-            -- Belum berhasil -> STAY di meja Craft, tunggu jeda lalu coba lagi
             setLiveStatus(string.format("Stay di Craft (%d/8)...", attempts))
             task.wait(0.85)
         end
@@ -1766,8 +1730,7 @@ local function checkAndAutoRepair(onlyJenis, forceRefresh)
     end
     return repairedAny
 end
-
--- [[ SISTEM AUTO CRAFT (OLAH DI Craft & LEBUR DI FurnaceModel + ANTRIAN BATCH) ]]
+-- [[ SISTEM AUTO CRAFT ]]
 local function getStationQueueInfo(snap, stasiun)
     local antrian = (snap and snap.antrian and snap.antrian[stasiun]) or {}
     local slotMaks = (snap and snap.slot and tonumber(snap.slot[stasiun])) or ((stasiun == "Meja") and 2 or 1)
@@ -1833,7 +1796,6 @@ local function checkAndAutoCraft(forceRefresh)
     if not workStations.Meja and not workStations.Tungku then
         return false
     end
-
     local craftedAny = false
     for _, stasiun in ipairs({"Meja", "Tungku"}) do
         local jobs = workStations[stasiun]
@@ -1962,7 +1924,6 @@ local function findBestTool(priorityList, targetJenis)
         end
     end
 
-    -- Fallback berdasarkan atribut AlatTambang + Jenis + Tier tertinggi, lalu fallback nama
     local keyword = (targetJenis == "Batu") and "beliung" or "kapak"
     local bestTool, bestScore = nil, -1
     local function scanContainer(container)
@@ -2035,7 +1996,6 @@ local function waitForPromptReady(obj, preferredName, pos, timeoutSec)
     end
     return findBestPrompt(obj, preferredName)
 end
-
 -- Teleport + Opsi Anchor & Extra Hold E (SpawnBahan: tanpa Anchor +1s, CraftFarm: Anchor + trigger cepat)
 local function aimTeleportAndTrigger(root, standCF, prompt, lookPos, keepAnchoredAfter, useAnchor, extraHoldSec)
     if not root or not root.Parent or not prompt or not prompt.Enabled or not lookPos then
@@ -2117,18 +2077,6 @@ local function aimTeleportAndTrigger(root, standCF, prompt, lookPos, keepAnchore
     return trigCount > 0 or serverAutoSwinging
 end
 
--- BYPASS AFK KICK PROTECTOR
-LocalPlayer.Idled:Connect(function()
-    if _G.RHubSessionToken == sessionToken and (_G.AlitHubFarmActive or _G.AlitHubCraftActive or _G.AlitHubAutoCraftActive or _G.AlitHubRestockActive or _G.AlitHubPigActive) then
-        local vu = game:GetService("VirtualUser")
-        pcall(function()
-            vu:Button2Down(Vector2.new(0, 0), workspace.CurrentCamera.CFrame)
-            task.wait(0.5)
-            vu:Button2Up(Vector2.new(0, 0), workspace.CurrentCamera.CFrame)
-        end)
-    end
-end)
-
 local function runSafeSection(label, root, fn)
     local ok, err = xpcall(fn, debug.traceback)
     if not ok then
@@ -2139,6 +2087,16 @@ local function runSafeSection(label, root, fn)
     end
 end
 
+-- BYPASS AFK KICK PROTECTOR (R-HUB style: CaptureController + ClickButton2, aktif terus saat enabled)
+LocalPlayer.Idled:Connect(function()
+    if antiAfkEnabled then
+        pcall(function()
+            local VirtualUser = game:GetService("VirtualUser")
+            VirtualUser:CaptureController()
+            VirtualUser:ClickButton2(Vector2.new())
+        end)
+    end
+end)
 task.spawn(function()
     while _G.RHubSessionToken == sessionToken do
         task.wait(0.1)
@@ -2163,7 +2121,6 @@ task.spawn(function()
                             local pos = getPromptWorldPos(obj, prompt)
                             if pos then
                                 local dist = (pos - root.Position).Magnitude
-                                -- Prioritaskan yang promptnya sudah Enabled, namun tetap pilih yang terdekat jika belum ter-stream
                                 local score = dist + ((prompt and prompt.Enabled) and 0 or 50000)
                                 if score < bestScore then
                                     bestScore = score
@@ -2348,7 +2305,6 @@ task.spawn(function()
                 end
             end)
         end
-
         -- 3. AUTO RESTOCK
         if _G.AlitHubRestockActive and #SelectedRestock > 0 and root and hum and hum.Health > 0 then
             runSafeSection("Restock", root, function()
