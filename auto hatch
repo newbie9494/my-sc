@@ -311,7 +311,7 @@ local function formatPetDisplay(petEntry)
     local age = petData.Level or 1
     local weight = getPetWeight(petEntry)
     local mutName = getPetMutationName(petData.MutationType)
-    local prefix = mutName and (`[{mutName}] `) or ""
+    local prefix = mutName and ("[" .. mutName .. "] ") or ""
     return string.format("%s%s | Age %d | %.2f KG", prefix, petType, age, weight)
 end
 
@@ -1530,7 +1530,8 @@ local isManualPlacing = false
 local function placeEggsStep(forceManual)
     if not forceManual and not State.Config.AutoPlaceEggs then
         warn("[R-HUB] placeEggsStep: AutoPlaceEggs dimatikan, tidak manual")
-        return end
+        return
+    end
     local function canContinue()
         return forceManual or State.Running
     end
