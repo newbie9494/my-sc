@@ -621,22 +621,42 @@ local function isFarmOwned(farm)
 end
 
 local function getFarmRoot()
-    -- Prioritaskan scan langsung di workspace.Farm agar tidak salah ambil garden orang lain
-    local farmsFolder = workspace:FindFirstChild("Farm")
-    if farmsFolder then
-        for _, child in ipairs(farmsFolder:GetChildren()) do
-            if not child:GetAttribute("CommunityGarden") and isFarmOwned(child) then
-                return child
-            end
-        end
+    local function logFarm(farm, src)
+        if not farm then return end
+        local imp = farm:FindFirstChild("Important")
+        local data = imp and imp:FindFirstChild("Data")
+        local ownerVal = data and data:FindFirstChild("Owner")
+        local farmNum = data and data:FindFirstChild("Farm_Number")
+        setStatus(string.format(
+            "Farm terdeteksi (%s): %s | Owner: %s | No: %s",
+            src or "?",
+            farm.Name or "?",
+            ownerVal and ownerVal.Value or "?",
+            farmNum and farmNum.Value or "?"
+        ))
     end
-    -- Fallback: coba module GetFarm, tapi tetap verifikasi owner
+
+    -- Prioritas 1: Gunakan modul GetFarm resmi game (akurat menurut sistem ownership Owner.Value)
     local ok, farm = pcall(function()
         return GetFarm(LocalPlayer)
     end)
     if ok and farm and farm:IsDescendantOf(workspace) and isFarmOwned(farm) then
+        logFarm(farm, "GetFarm")
         return farm
     end
+
+    -- Prioritas 2: Scan manual workspace.Farm sebagai fallback
+    local farmsFolder = workspace:FindFirstChild("Farm")
+    if farmsFolder then
+        for _, child in ipairs(farmsFolder:GetChildren()) do
+            if not child:GetAttribute("CommunityGarden") and isFarmOwned(child) then
+                logFarm(child, "ManualScan")
+                return child
+            end
+        end
+    end
+
+    setStatus("Farm milikmu tidak ditemukan (Owner belum cocok atau kosong?)")
     return nil
 end
 
@@ -1224,12 +1244,24 @@ end
 --// Rejoin Server Function
 local function rejoinServer()
     local ok, err = pcall(function()
-        -- Rejoin ke server game baru/acak. Jangan pakai game.JobId lama
-        -- karena itu coba masuk kembali ke server yang sama tempat pemain masih ada.
-        TeleportService:Teleport(game.PlaceId, LocalPlayer)
+        if game.PlaceId == 0 then
+            error("PlaceId = 0 (Studio local)")
+        end
+        if #Players:GetPlayers() <= 1 or game.JobId == "" then
+            TeleportService:Teleport(game.PlaceId, LocalPlayer)
+        else
+            TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, LocalPlayer)
+        end
     end)
     if not ok then
-        setStatus("Rejoin gagal: " .. tostring(err))
+        local ok2 = pcall(function()
+            if game.PlaceId ~= 0 then
+                TeleportService:Teleport(game.PlaceId, LocalPlayer)
+            end
+        end)
+        if not ok2 then
+            setStatus("Rejoin gagal: " .. tostring(err))
+        end
     end
 end
 
@@ -1555,7 +1587,8 @@ local function placeEggsStep(forceManual)
             break
         end
 
-        setStatus(string.format("Memasang %s (%d/%d | Percobaan %d)...", State.Config.SelectedEgg, #currentEggs, maxTarget, pass))
+        local farmLabel = farm and (farm.Name .. (farm:FindFirstChild("Important") and farm.Important:FindFirstChild("Data") and farm.Important.Data:FindFirstChild("Farm_Number") and (" #" .. tostring(farm.Important.Data.Farm_Number.Value)) or "")) or "?"
+        setStatus(string.format("Memasang %s di %s (%d/%d | Percobaan %d)...", State.Config.SelectedEgg, farmLabel, #currentEggs, maxTarget, pass))
 
         local sentShots = {}
         for _, placeCF in ipairs(batchCFs) do
@@ -4090,8 +4123,10 @@ do
     })
     addCorner(rejoinNowBtn, 6)
     rejoinNowBtn.MouseButton1Click:Connect(function()
+        rejoinNowBtn.Text = "REJOINING..."
         setStatus("Rejoining server...")
         rejoinServer()
+        rejoinNowBtn.Text = "🔄 Rejoin Server"
     end)
 
     local autoRejoinBtn = create("TextButton", {
