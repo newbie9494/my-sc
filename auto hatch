@@ -1528,7 +1528,9 @@ end
 -- Resilient remote egg placement on owned Can_Plant (retries until MaxEggs reached or eggs run out)
 local isManualPlacing = false
 local function placeEggsStep(forceManual)
-    if not forceManual and not State.Config.AutoPlaceEggs then return end
+    if not forceManual and not State.Config.AutoPlaceEggs then
+        warn("[R-HUB] placeEggsStep: AutoPlaceEggs dimatikan, tidak manual")
+        return end
     local function canContinue()
         return forceManual or State.Running
     end
@@ -1536,10 +1538,12 @@ local function placeEggsStep(forceManual)
     local farm = getFarmRoot()
     if not farm then
         setStatus("Farm milikmu tidak ditemukan!")
+        warn("[R-HUB] placeEggsStep: getFarmRoot() mengembalikan nil")
         return
     end
     if not isFarmOwned(farm) then
         setStatus("Garden terdeteksi BUKAN milikmu! Penempatan telur dibatalkan.")
+        warn("[R-HUB] placeEggsStep: isFarmOwned() = false untuk farm: " .. tostring(farm.Name))
         return
     end
 
@@ -1552,6 +1556,7 @@ local function placeEggsStep(forceManual)
         if forceManual then
             setStatus(string.format("Telur sudah penuh (%d/%d)!", #placedAll, maxTarget))
         end
+        warn(string.format("[R-HUB] placeEggsStep: Telur sudah penuh %d/%d", #placedAll, maxTarget))
         return
     end
 
@@ -1561,6 +1566,7 @@ local function placeEggsStep(forceManual)
     local activationRE = inputGateway and inputGateway:FindFirstChild("Activation")
     if not humanoid or not activationRE then
         setStatus("Menunggu karakter siap...")
+        warn("[R-HUB] placeEggsStep: humanoid atau Activation remote tidak tersedia")
         return
     end
 
@@ -1943,10 +1949,12 @@ local function startAutoHatch()
             }
 
             local ok, err = pcall(function()
+                setStatus("Langkah 1: Memasang telur...")
                 -- 1. Place eggs rapidly from afar in configured layout
                 placeEggsStep()
                 if not State.Running then return end
 
+                setStatus("Langkah 2: Mengecek telur dan menanam tim Main...")
                 local allEggs, readyEggs, growingEggs = getMyPlacedEggs()
 
                 -- 2. Equip Main Team while eggs grow
@@ -2082,20 +2090,43 @@ local function makeDraggable(dragHandle, targetFrame, onClickWithoutDrag)
         end
     end)
 
+    local function clampToScreen(pos)
+        local vp = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1280, 720)
+        local s = targetFrame.Size
+        local scaleX, scaleY = pos.X.Scale, pos.Y.Scale
+        local offX, offY = pos.X.Offset, pos.Y.Offset
+        -- Clamp offset so panel stays within visible screen area
+        local minX = -s.X.Offset * 0.5
+        local maxX = vp.X - s.X.Offset * 0.5
+        local minY = -s.Y.Offset * 0.5
+        local maxY = vp.Y - s.Y.Offset * 0.5
+        offX = math.clamp(offX, minX, maxX)
+        offY = math.clamp(offY, minY, maxY)
+        return UDim2.new(scaleX, offX, scaleY, offY)
+    end
+
     UserInputService.InputChanged:Connect(function(input)
         if dragging and input == dragInput then
             local delta = input.Position - dragStart
             if delta.Magnitude > 5 then
                 moved = true
             end
-            targetFrame.Position = UDim2.new(
+            local newPos = UDim2.new(
                 startPos.X.Scale,
                 startPos.X.Offset + delta.X,
                 startPos.Y.Scale,
                 startPos.Y.Offset + delta.Y
             )
+            targetFrame.Position = clampToScreen(newPos)
         end
     end)
+end
+
+--// Reset panel ke tengah layar
+local function resetPanelPosition()
+    local HUB_W, HUB_H = 620, 430
+    MainFrame.Position = UDim2.new(0.5, -HUB_W / 2, 0.5, -HUB_H / 2)
+    setStatus("Panel direset ke tengah layar")
 end
 
 --// Build ScreenGui
@@ -2322,6 +2353,20 @@ local MinimizeBtn = create("TextButton", {
 addCorner(MinimizeBtn, 6)
 addStroke(MinimizeBtn, THEME.Border, 1)
 MinimizeBtn.MouseButton1Click:Connect(toggleHub)
+
+local ResetPosBtn = create("TextButton", {
+    Size = UDim2.fromOffset(26, 26),
+    Position = UDim2.new(1, -68, 0, 6),
+    BackgroundColor3 = THEME.BgCard,
+    Font = Enum.Font.GothamBold,
+    Text = "↻",
+    TextSize = 14,
+    TextColor3 = THEME.TextPrimary,
+    Parent = Header,
+})
+addCorner(ResetPosBtn, 6)
+addStroke(ResetPosBtn, THEME.Border, 1)
+ResetPosBtn.MouseButton1Click:Connect(resetPanelPosition)
 
 makeDraggable(Header, MainFrame)
 
