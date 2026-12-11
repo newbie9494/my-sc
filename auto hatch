@@ -2122,10 +2122,13 @@ local function makeDraggable(dragHandle, targetFrame, onClickWithoutDrag)
     end)
 end
 
---// Reset panel ke tengah layar
+--// Reset panel ke tengah layar (berdasarkan ukuran layar saat ini)
 local function resetPanelPosition()
+    local vp = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1280, 720)
     local HUB_W, HUB_H = 620, 430
-    MainFrame.Position = UDim2.new(0.5, -HUB_W / 2, 0.5, -HUB_H / 2)
+    -- Posisi tengah dengan sedikit margin bawah agar tidak terlalu ke atas
+    local centerY = (vp.Y / 2) - (HUB_H / 2) + 20
+    MainFrame.Position = UDim2.new(0.5, -HUB_W / 2, 0, centerY)
     setStatus("Panel direset ke tengah layar")
 end
 
@@ -2207,7 +2210,7 @@ local HUB_W, HUB_H = 620, 430
 local MainFrame = create("Frame", {
     Name = "MainHub",
     Size = UDim2.fromOffset(HUB_W, HUB_H),
-    Position = UDim2.new(0.5, -HUB_W / 2, 0.5, -HUB_H / 2),
+    Position = UDim2.new(0.5, -HUB_W / 2, 0.52, -HUB_H / 2),
     BackgroundColor3 = THEME.BgMain,
     ClipsDescendants = true,
     Active = true,
@@ -2270,6 +2273,16 @@ updateResponsiveScale()
 if workspace.CurrentCamera then
     workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(updateResponsiveScale)
 end
+
+-- Auto-reset jika panel spawn terlalu dekat atas layar (di bawah 60 piksel)
+task.spawn(function()
+    task.wait(0.5)
+    local vp = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1280, 720)
+    local currentY = MainFrame.Position.Y.Offset + (MainFrame.Position.Y.Scale * vp.Y)
+    if currentY < 60 then
+        resetPanelPosition()
+    end
+end)
 
 local function toggleHub()
     State.Open = not State.Open
