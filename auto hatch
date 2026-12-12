@@ -596,6 +596,9 @@ end
 
 -- Verifikasi bahwa garden benar-benar milik LocalPlayer
 -- berdasarkan Important > Data > Owner (ValueObject username atau Attribute "Owner")
+-- Forward declaration: getFarmRoot() uses setStatus before its implementation below.
+local setStatus
+
 local function isFarmOwned(farm)
     if not farm or not farm:IsDescendantOf(workspace) then
         return false
@@ -1280,7 +1283,7 @@ local JunkCountLabel
 local StartBtn, StopBtn, StartStroke, StopStroke
 local StatusDot
 
-local function setStatus(msg)
+setStatus = function(msg)
     State.Status = msg
     if StatusLabel then
         StatusLabel.Text = "STATUS: " .. msg
