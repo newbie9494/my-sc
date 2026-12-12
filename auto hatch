@@ -1530,8 +1530,7 @@ local isManualPlacing = false
 local function placeEggsStep(forceManual)
     if not forceManual and not State.Config.AutoPlaceEggs then
         warn("[R-HUB] placeEggsStep: AutoPlaceEggs dimatikan, tidak manual")
-        return
-    end
+        return end
     local function canContinue()
         return forceManual or State.Running
     end
@@ -4079,56 +4078,6 @@ do
         ScrollBarImageColor3 = THEME.Accent,
         AutomaticCanvasSize = Enum.AutomaticSize.Y,
         CanvasSize = UDim2.fromScale(0, 0),
-        Parent = bagPage,
-    })
-    create("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder, Parent = bagScroll })
-
-    local function renderBag()
-        for _, c in ipairs(bagScroll:GetChildren()) do
-            if c:IsA("Frame") then c:Destroy() end
-        end
-        local q = string.lower(bagSearch.Text or "")
-        local pets = getAllOwnedPets()
-        for idx, p in ipairs(pets) do
-            if q == "" or string.find(string.lower(p.Display), q, 1, true) then
-                local row = create("Frame", {
-                    Size = UDim2.new(1, -6, 0, 26),
-                    BackgroundColor3 = THEME.BgCard,
-                    LayoutOrder = idx,
-                    Parent = bagScroll,
-                })
-                addCorner(row, 6)
-                addStroke(row, p.IsFavorite and THEME.AccentDim or THEME.Border, 1)
-                create("TextLabel", {
-                    Size = UDim2.new(1, -70, 1, 0),
-                    Position = UDim2.fromOffset(8, 0),
-                    BackgroundTransparency = 1,
-                    Font = Enum.Font.GothamBold,
-                    Text = (p.IsFavorite and "❤ " or "") .. p.Display,
-                    TextSize = 11,
-                    TextColor3 = p.IsFavorite and THEME.Accent or THEME.TextPrimary,
-                    TextXAlignment = Enum.TextXAlignment.Left,
-                    TextTruncate = Enum.TextTruncate.AtEnd,
-                    Parent = row,
-                })
-                create("TextLabel", {
-                    Size = UDim2.fromOffset(60, 20),
-                    Position = UDim2.new(1, -64, 0, 3),
-                    BackgroundTransparency = 1,
-                    Font = Enum.Font.GothamBold,
-                    Text = isPetInAnyTeam(p.UUID) and "TEAM" or (p.IsFavorite and "FAV" or "UNFAV"),
-                    TextSize = 10,
-                    TextColor3 = isPetInAnyTeam(p.UUID) and THEME.Blue or (p.IsFavorite and THEME.Green or THEME.TextSecondary),
-                    Parent = row,
-                })
-            end
-        end
-    end
-    bagRefresh.MouseButton1Click:Connect(renderBag)
-    bagSearch:GetPropertyChangedSignal("Text"):Connect(renderBag)
-    onBagOpened = renderBag
-    renderBag()
-end
         Parent = bagPage,
     })
     create("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder, Parent = bagScroll })
