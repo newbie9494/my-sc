@@ -1042,9 +1042,10 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
 		end
 	end
 end)
-	if not ok then
-		warn("[R-HUB] AutoPlaceEggs gagal dimuat: " .. tostring(err))
-	end
+end)
+if not ok then
+	warn("[R-HUB] AutoPlaceEggs gagal dimuat: " .. tostring(err))
+end
 end
 _initAutoPlaceEggs()
 
