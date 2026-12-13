@@ -1703,8 +1703,26 @@ local function placeEggsStep(forceManual)
         local farmNumObj = farm:FindFirstChild("Important")
             and farm.Important:FindFirstChild("Data")
             and farm.Important.Data:FindFirstChild("Farm_Number")
+        local farmOwnerObj = farm:FindFirstChild("Important")
+            and farm.Important:FindFirstChild("Data")
+            and farm.Important.Data:FindFirstChild("Owner")
         local farmLabel = farm.Name .. (farmNumObj and (" #" .. tostring(farmNumObj.Value)) or "")
         setStatus(string.format("Memasang %s di %s (%d/%d | Percobaan %d)...", State.Config.SelectedEgg, farmLabel, #currentEggs, maxTarget, pass))
+
+        if pass == 1 then
+            local hrp = char:FindFirstChild("HumanoidRootPart")
+            local mouseOk, mouseHit = pcall(function() return LocalPlayer:GetMouse().Hit end)
+            warn(string.format(
+                "[R-HUB DIAG] Farm=%s | Owner=%s | LocalPlayer=%s | HRP=%s | MouseHit=%s | FirstTarget=%s | BatchCount=%d",
+                farm:GetFullName(),
+                tostring(farmOwnerObj and farmOwnerObj.Value),
+                LocalPlayer.Name,
+                hrp and tostring(hrp.Position) or "nil",
+                (mouseOk and mouseHit) and tostring(mouseHit.Position) or "nil",
+                batchCFs[1] and tostring(batchCFs[1].Position) or "nil",
+                #batchCFs
+            ))
+        end
 
         local sentShots = {}
         for _, placeCF in ipairs(batchCFs) do
