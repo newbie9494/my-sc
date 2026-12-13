@@ -1712,15 +1712,26 @@ local function placeEggsStep(forceManual)
         if pass == 1 then
             local hrp = char:FindFirstChild("HumanoidRootPart")
             local mouseOk, mouseHit = pcall(function() return LocalPlayer:GetMouse().Hit end)
+            local cpInfo = {}
+            local imp = farm:FindFirstChild("Important")
+            local pl = imp and imp:FindFirstChild("Plant_Locations")
+            if pl then
+                for _, c in ipairs(pl:GetDescendants()) do
+                    if c:IsA("BasePart") and c.Name == "Can_Plant" then
+                        table.insert(cpInfo, string.format("%s(pos=%.2f,%.3f,%.2f|sz=%.1f,%.3f,%.1f)", tostring(c:GetAttribute("Side")), c.Position.X, c.Position.Y, c.Position.Z, c.Size.X, c.Size.Y, c.Size.Z))
+                    end
+                end
+            end
             warn(string.format(
-                "[R-HUB DIAG] Farm=%s | Owner=%s | LocalPlayer=%s | HRP=%s | MouseHit=%s | FirstTarget=%s | BatchCount=%d",
+                "[R-HUB DIAG] Farm=%s | Owner=%s | LocalPlayer=%s | HRP=%s | MouseHit=%s | FirstTarget=%s | BatchCount=%d | CanPlants=[%s]",
                 farm:GetFullName(),
                 tostring(farmOwnerObj and farmOwnerObj.Value),
                 LocalPlayer.Name,
                 hrp and tostring(hrp.Position) or "nil",
                 (mouseOk and mouseHit) and tostring(mouseHit.Position) or "nil",
                 batchCFs[1] and tostring(batchCFs[1].Position) or "nil",
-                #batchCFs
+                #batchCFs,
+                table.concat(cpInfo, "; ")
             ))
         end
 
@@ -4610,3 +4621,27 @@ end)
 -- Activate Default Tabs
 switchSidebar("AUTO HATCH")
 switchSubTab("Main Team")
+
+-- Temporary Manual Egg Placement Spy (logs exact game remote & args when placing 1 egg manually)
+if not _G.RHubEggSpyInstalled and typeof(hookmetamethod) == "function" and typeof(getnamecallmethod) == "function" and typeof(checkcaller) == "function" then
+    _G.RHubEggSpyInstalled = true
+    pcall(function()
+        local oldNamecall
+        oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
+            local method = getnamecallmethod()
+            if not checkcaller() and (method == "FireServer" or method == "InvokeServer") then
+                local char = LocalPlayer.Character
+                local held = char and char:FindFirstChildOfClass("Tool")
+                if held and held:GetAttribute(InventoryServiceEnums.ITEM_TYPE) == ItemTypeEnums.PetEgg then
+                    local args = { ... }
+                    local parts = {}
+                    for i, v in ipairs(args) do
+                        table.insert(parts, string.format("arg%d(%s)=%s", i, typeof(v), tostring(v)))
+                    end
+                    warn(string.format("[R-HUB MANUAL SPY] %s:%s(%s)", self:GetFullName(), method, table.concat(parts, ", ")))
+                end
+            end
+            return oldNamecall(self, ...)
+        end)
+    end)
+end
