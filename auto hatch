@@ -1037,7 +1037,6 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
 	end
 end)
 
-
 local function waitEggsRemoved(eggList, timeoutSec)
     local deadline = os.clock() + (timeoutSec or 6)
     while State.Running and os.clock() < deadline do
@@ -4138,5 +4137,3 @@ end)
 -- Activate Default Tabs
 switchSidebar("AUTO HATCH")
 switchSubTab("Main Team")
-
-
