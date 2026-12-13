@@ -226,6 +226,10 @@ local function loadConfig()
                         if k == "EggLayout" and type(v) == "table" then
                             local oldPresetVer = tonumber(v.LayoutPresetVersion) or 1
                             mergeTableDefaults(State.Config.EggLayout, v)
+                            -- ManualSpawnPoints is an array; mergeTableDefaults cannot replace arrays, so load directly
+                            if type(v.ManualSpawnPoints) == "table" then
+                                State.Config.EggLayout.ManualSpawnPoints = v.ManualSpawnPoints
+                            end
                             if oldPresetVer < 4 then
                                 State.Config.EggLayout.PlotSide = "Left"
                                 State.Config.EggLayout.Pattern = "Diamond"
