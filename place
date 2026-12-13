@@ -1,6 +1,6 @@
 --!nocheck
--- Auto Place Egg | Debug Version for Executor
-print("[DEBUG] Script Auto Place Egg mulai dimuat...")
+-- Auto Place Egg + Floating UI
+print("[AUTOEGG] Script dimulai")
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -9,83 +9,81 @@ local VirtualInputManager = game:GetService("VirtualInputManager")
 local TweenService = game:GetService("TweenService")
 
 local LocalPlayer = Players.LocalPlayer
-print("[DEBUG] LocalPlayer:", LocalPlayer and LocalPlayer.Name or "NIL")
-
-if not LocalPlayer then
-	warn("[DEBUG] LocalPlayer nil! Pastikan jalankan sebagai LocalScript di executor.")
-	return
-end
-
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
-print("[DEBUG] PlayerGui ditemukan:", PlayerGui.Name)
 
--- ==================== UI ====================
+print("[AUTOEGG] Player:", LocalPlayer.Name)
+
+-- ================= UI =================
 local screenGui = Instance.new("ScreenGui")
-screenGui.Name = "AutoPlaceEggUI_Debug"
+screenGui.Name = "AutoPlaceEggUI"
 screenGui.ResetOnSpawn = false
-screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 screenGui.Parent = PlayerGui
-print("[DEBUG] ScreenGui dibuat di PlayerGui")
 
--- Tombol floating
 local floatBtn = Instance.new("TextButton")
-floatBtn.Name = "FloatingBtn"
 floatBtn.Text = "≡"
 floatBtn.Size = UDim2.new(0, 52, 0, 52)
 floatBtn.Position = UDim2.new(0, 20, 0, 20)
 floatBtn.BackgroundColor3 = Color3.fromRGB(0, 150, 255)
-floatBtn.TextColor3 = Color3.new(1, 1, 1)
+floatBtn.TextColor3 = Color3.new(1,1,1)
 floatBtn.Font = Enum.Font.GothamBold
 floatBtn.TextSize = 26
 floatBtn.Parent = screenGui
-Instance.new("UICorner", floatBtn).CornerRadius = UDim.new(0, 16)
+Instance.new("UICorner", floatBtn).CornerRadius = UDim.new(0,16)
 
--- Panel
 local panel = Instance.new("Frame")
 panel.Name = "PanelMenu"
 panel.Size = UDim2.new(0, 280, 0, 0)
 panel.Position = UDim2.new(0, 20, 0.5, -220)
-panel.BackgroundColor3 = Color3.fromRGB(25, 25, 25)
+panel.BackgroundColor3 = Color3.fromRGB(25,25,25)
 panel.BorderSizePixel = 0
 panel.Visible = false
 panel.ClipsDescendants = true
 panel.Parent = screenGui
-Instance.new("UICorner", panel).CornerRadius = UDim.new(0, 14)
+Instance.new("UICorner", panel).CornerRadius = UDim.new(0,14)
+local ps = Instance.new("UIStroke")
+ps.Color = Color3.fromRGB(60,60,60)
+ps.Thickness = 1.5
+ps.Parent = panel
 
--- Tombol Test (cek apakah script berjalan)
-local testBtn = Instance.new("TextButton")
-testBtn.Name = "TestBtn"
-testBtn.Text = "🔧 Test Script"
-testBtn.Size = UDim2.new(0, 240, 0, 40)
-testBtn.Position = UDim2.new(0, 20, 0, 60)
-testBtn.BackgroundColor3 = Color3.fromRGB(80, 80, 200)
-testBtn.TextColor3 = Color3.new(1, 1, 1)
-testBtn.Font = Enum.Font.GothamBold
-testBtn.TextSize = 16
-testBtn.Parent = panel
-Instance.new("UICorner", testBtn).CornerRadius = UDim.new(0, 10)
+local title = Instance.new("TextLabel")
+title.Text = "Auto Place Egg"
+title.Size = UDim2.new(1,-60,0,36)
+title.Position = UDim2.new(0,12,0,10)
+title.BackgroundTransparency = 1
+title.TextColor3 = Color3.new(1,1,1)
+title.Font = Enum.Font.GothamBold
+title.TextSize = 18
+title.TextXAlignment = Enum.TextXAlignment.Left
+title.Parent = panel
 
--- Tombol Start
+local closeBtn = Instance.new("TextButton")
+closeBtn.Text = "✕"
+closeBtn.Size = UDim2.new(0,32,0,32)
+closeBtn.Position = UDim2.new(1,-42,0,8)
+closeBtn.BackgroundColor3 = Color3.fromRGB(200,50,50)
+closeBtn.TextColor3 = Color3.new(1,1,1)
+closeBtn.Font = Enum.Font.GothamBold
+closeBtn.TextSize = 18
+closeBtn.Parent = panel
+Instance.new("UICorner", closeBtn).CornerRadius = UDim.new(0,8)
+
 local startBtn = Instance.new("TextButton")
-startBtn.Name = "StartBtn"
 startBtn.Text = "▶ Start Auto Place"
-startBtn.Size = UDim2.new(0, 240, 0, 40)
-startBtn.Position = UDim2.new(0, 20, 0, 110)
-startBtn.BackgroundColor3 = Color3.fromRGB(0, 180, 80)
-startBtn.TextColor3 = Color3.new(1, 1, 1)
+startBtn.Size = UDim2.new(0,240,0,40)
+startBtn.Position = UDim2.new(0,20,0,60)
+startBtn.BackgroundColor3 = Color3.fromRGB(0,180,80)
+startBtn.TextColor3 = Color3.new(1,1,1)
 startBtn.Font = Enum.Font.GothamBold
 startBtn.TextSize = 16
 startBtn.Parent = panel
-Instance.new("UICorner", startBtn).CornerRadius = UDim.new(0, 10)
+Instance.new("UICorner", startBtn).CornerRadius = UDim.new(0,10)
 
--- Label status
 local statusLabel = Instance.new("TextLabel")
-statusLabel.Name = "StatusLabel"
-statusLabel.Text = "Belum ada aksi. Klik Test dulu."
-statusLabel.Size = UDim2.new(0, 240, 0, 70)
-statusLabel.Position = UDim2.new(0, 20, 0, 160)
+statusLabel.Text = "Siap. Klik Start."
+statusLabel.Size = UDim2.new(0,240,0,70)
+statusLabel.Position = UDim2.new(0,20,0,110)
 statusLabel.BackgroundTransparency = 1
-statusLabel.TextColor3 = Color3.fromRGB(200, 200, 200)
+statusLabel.TextColor3 = Color3.fromRGB(200,200,200)
 statusLabel.Font = Enum.Font.Gotham
 statusLabel.TextSize = 14
 statusLabel.TextWrapped = true
@@ -93,34 +91,20 @@ statusLabel.TextXAlignment = Enum.TextXAlignment.Left
 statusLabel.TextYAlignment = Enum.TextYAlignment.Top
 statusLabel.Parent = panel
 
-panel.Size = UDim2.new(0, 280, 0, 240)
+panel.Size = UDim2.new(0,280,0,240)
 
--- Tombol tutup
-local closeBtn = Instance.new("TextButton")
-closeBtn.Name = "CloseBtn"
-closeBtn.Text = "✕"
-closeBtn.Size = UDim2.new(0, 32, 0, 32)
-closeBtn.Position = UDim2.new(1, -42, 0, 8)
-closeBtn.BackgroundColor3 = Color3.fromRGB(200, 50, 50)
-closeBtn.TextColor3 = Color3.new(1, 1, 1)
-closeBtn.Font = Enum.Font.GothamBold
-closeBtn.TextSize = 18
-closeBtn.Parent = panel
-Instance.new("UICorner", closeBtn).CornerRadius = UDim.new(0, 8)
-
--- ==================== STATE ====================
+-- ================= STATE =================
 local running = false
 local slotAttempts = {}
 local isOpen = false
-local openSize = UDim2.new(0, 280, 0, 240)
-local closedSize = UDim2.new(0, 280, 0, 0)
+local openSize = UDim2.new(0,280,0,240)
+local closedSize = UDim2.new(0,280,0,0)
 
-local function setStatus(text)
-	statusLabel.Text = "[Auto Place Egg] " .. text
-	print("[DEBUG STATUS]", text)
+local function setStatus(t)
+	statusLabel.Text = "[Auto Place Egg] "..t
+	print("[AUTOEGG]", t)
 end
 
--- ==================== TOGGLE PANEL ====================
 local function togglePanel()
 	isOpen = not isOpen
 	panel.Visible = true
@@ -128,9 +112,7 @@ local function togglePanel()
 		Size = isOpen and openSize or closedSize
 	}):Play()
 	if not isOpen then
-		task.delay(0.28, function()
-			panel.Visible = false
-		end)
+		task.delay(0.28, function() panel.Visible = false end)
 	end
 end
 
@@ -141,164 +123,146 @@ closeBtn.MouseButton1Click:Connect(function()
 	panel.Size = closedSize
 end)
 
--- ==================== TOMBOL TEST ====================
-testBtn.MouseButton1Click:Connect(function()
-	print("[DEBUG] Tombol Test diklik!")
-	setStatus("Script berjalan! UI aktif.")
-	print("[DEBUG] ReplicatedStorage:", ReplicatedStorage and ReplicatedStorage.Name or "NIL")
-	print("[DEBUG] UserInputService:", UserInputService and "ada" or "nil")
-	print("[DEBUG] VirtualInputManager:", VirtualInputManager and "ada" or "nil")
-end)
-
--- ==================== LOGIKA EGG (dengan pcall agar tidak crash) ====================
+-- ================= LOGIC =================
 local EGG_NAMES = {}
-local okEggData, PetEggData = pcall(function()
-	return require(ReplicatedStorage:WaitForChild("Data", 5):WaitForChild("PetEggData", 5))
-end)
-if okEggData and type(PetEggData) == "table" then
-	for eggName in pairs(PetEggData) do
-		EGG_NAMES[eggName] = true
-	end
-	print("[DEBUG] PetEggData dimuat, jumlah egg:", #EGG_NAMES)
+local ok, data = pcall(function() return require(ReplicatedStorage:WaitForChild("Data",5):WaitForChild("PetEggData",5)) end)
+if ok and type(data)=="table" then
+	for name in pairs(data) do EGG_NAMES[name]=true end
+	print("[AUTOEGG] PetEggData dimuat")
 else
-	warn("[DEBUG] Gagal memuat PetEggData:", tostring(PetEggData))
+	warn("[AUTOEGG] Gagal load PetEggData:", tostring(data))
 end
 
 local function isEggTool(tool)
 	if not tool or not tool:IsA("Tool") then return false end
-	if tool:GetAttribute("ItemType") == "PetEgg" then return true end
-	if tool:GetAttribute("EggName") ~= nil then return true end
-	return EGG_NAMES[tool.Name] == true
+	if tool:GetAttribute("ItemType")=="PetEgg" then return true end
+	if tool:GetAttribute("EggName")~=nil then return true end
+	return EGG_NAMES[tool.Name]==true
 end
 
 local function collectEggTools()
-	local tools = {}
+	local tools={}
 	local function scan(parent)
 		if not parent then return end
-		for _, child in ipairs(parent:GetChildren()) do
-			if isEggTool(child) then table.insert(tools, child) end
+		for _,c in ipairs(parent:GetChildren()) do
+			if isEggTool(c) then table.insert(tools,c) end
 		end
 	end
-	local backpack = LocalPlayer:FindFirstChild("Backpack")
-	if backpack then scan(backpack) end
-	local char = LocalPlayer.Character
-	if char then scan(char) end
-	print("[DEBUG] collectEggTools: jumlah ditemukan:", #tools)
+	scan(LocalPlayer:FindFirstChild("Backpack"))
+	scan(LocalPlayer.Character)
+	print("[AUTOEGG] Egg di inventory:", #tools)
 	return tools
 end
 
 local function getEggFolder(farm)
 	if not farm then return nil end
-	local important = farm:FindFirstChild("Important")
-	if not important then return nil end
-	local phys = important:FindFirstChild("Objects_Physical")
+	local imp = farm:FindFirstChild("Important")
+	if not imp then return nil end
+	local phys = imp:FindFirstChild("Objects_Physical")
 	if not phys then return nil end
 	return phys:FindFirstChild("PetEgg")
 end
 
-local function isContohEgg(model)
-	return model and model.Name:lower():find("contoh") ~= nil
+local function isContohEgg(m)
+	return m and m.Name:lower():find("contoh")~=nil
 end
 
-local function getLayoutSlots(eggFolder)
-	local slots = {}
-	if not eggFolder then return slots end
-	for _, child in ipairs(eggFolder:GetChildren()) do
-		if child:IsA("Model") and isContohEgg(child) then
-			local ok, pos = pcall(function() return child:GetPivot().Position end)
-			if ok then table.insert(slots, pos) end
+local function getLayoutSlots(folder)
+	local slots={}
+	if not folder then return slots end
+	for _,c in ipairs(folder:GetChildren()) do
+		if c:IsA("Model") and isContohEgg(c) then
+			local ok2,pos = pcall(function() return c:GetPivot().Position end)
+			if ok2 then table.insert(slots,pos) end
 		end
 	end
 	return slots
 end
 
-local function getPlacedPositions(eggFolder)
-	local placed = {}
-	if not eggFolder then return placed end
-	for _, child in ipairs(eggFolder:GetChildren()) do
-		if child:IsA("Model") and not isContohEgg(child) then
-			local ok, pos = pcall(function() return child:GetPivot().Position end)
-			if ok then table.insert(placed, pos) end
+local function getPlacedPositions(folder)
+	local placed={}
+	if not folder then return placed end
+	for _,c in ipairs(folder:GetChildren()) do
+		if c:IsA("Model") and not isContohEgg(c) then
+			local ok2,pos = pcall(function() return c:GetPivot().Position end)
+			if ok2 then table.insert(placed,pos) end
 		end
 	end
 	return placed
 end
 
-local function isSlotFree(slotPos, placedPositions)
-	for _, pos in ipairs(placedPositions) do
-		if (pos - slotPos).Magnitude < 2.5 then return false end
+local function isSlotFree(slotPos, placed)
+	for _,pos in ipairs(placed) do
+		if (pos-slotPos).Magnitude < 2.5 then return false end
 	end
 	return true
 end
 
-local function slotKey(slotPos)
-	return math.floor(slotPos.X) .. "," .. math.floor(slotPos.Z)
+local function slotKey(p)
+	return math.floor(p.X)..","..math.floor(p.Z)
 end
 
 local function clickWorldPosition(worldPos)
-	local camera = workspace.CurrentCamera
-	if not camera then return false end
-	local screenPos, onScreen = camera:WorldToViewportPoint(worldPos)
+	local cam = workspace.CurrentCamera
+	if not cam then return false end
+	local sp, onScreen = cam:WorldToViewportPoint(worldPos)
 	if not onScreen then return false end
-	pcall(function()
-		UserInputService.MouseBehavior = Enum.MouseBehavior.Default
-	end)
+	pcall(function() UserInputService.MouseBehavior = Enum.MouseBehavior.Default end)
 	task.wait(0.15)
-	local ok = pcall(function()
-		VirtualInputManager:SendMouseButtonEvent(false, screenPos.X, screenPos.Y, 0, true, game, 0)
+	local ok2 = pcall(function()
+		VirtualInputManager:SendMouseButtonEvent(false, sp.X, sp.Y, 0, true, game, 0)
 		task.wait(0.1)
-		VirtualInputManager:SendMouseButtonEvent(false, screenPos.X, screenPos.Y, 0, false, game, 0)
+		VirtualInputManager:SendMouseButtonEvent(false, sp.X, sp.Y, 0, false, game, 0)
 	end)
-	if not ok then warn("[DEBUG] Gagal klik virtual mouse") end
-	return ok
+	return ok2
 end
 
 local function placeEggAtSlot(tool, slotPos, eggFolder)
 	local char = LocalPlayer.Character
 	if not char then return false end
-	local humanoid = char:FindFirstChildOfClass("Humanoid")
-	if not humanoid or humanoid.Health <= 0 then return false end
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	if not hum or hum.Health<=0 then return false end
 
-	local function eggPlacedAtSlot()
-		for _, pos in ipairs(getPlacedPositions(eggFolder)) do
-			if (pos - slotPos).Magnitude < 2.5 then return true end
+	local function eggPlaced()
+		for _,pos in ipairs(getPlacedPositions(eggFolder)) do
+			if (pos-slotPos).Magnitude < 2.5 then return true end
 		end
 		return false
 	end
 
-	if eggPlacedAtSlot() then return true end
+	if eggPlaced() then return true end
 
-	pcall(function() humanoid:EquipTool(tool) end)
+	pcall(function() hum:EquipTool(tool) end)
 	task.wait(0.35)
 
 	if not tool.Parent or not tool.Parent:IsDescendantOf(char) then
-		return eggPlacedAtSlot()
+		return eggPlaced()
 	end
 
 	local clicked = clickWorldPosition(slotPos)
 	if not clicked then
-		pcall(function() humanoid:UnequipTools() end)
+		pcall(function() hum:UnequipTools() end)
 		return false
 	end
 
-	local deadline = os.clock() + 4
-	while os.clock() < deadline do
+	local deadline = os.clock()+4
+	while os.clock()<deadline do
 		task.wait(0.1)
-		if eggPlacedAtSlot() then return true end
+		if eggPlaced() then return true end
 	end
 	return false
 end
 
-local GetFarmAsyncModule = nil
+local GetFarmAsyncMod = nil
 local function tryOnePlacement()
-	local ok, farm = pcall(function()
-		if not GetFarmAsyncModule then
-			GetFarmAsyncModule = require(ReplicatedStorage:WaitForChild("Modules", 5):WaitForChild("GetFarmAsync", 5))
+	local ok2, farm = pcall(function()
+		if not GetFarmAsyncMod then
+			GetFarmAsyncMod = require(ReplicatedStorage:WaitForChild("Modules",5):WaitForChild("GetFarmAsync",5))
 		end
-		return GetFarmAsyncModule(LocalPlayer)
+		return GetFarmAsyncMod(LocalPlayer)
 	end)
-	if not ok or not farm then
-		setStatus("Farm belum ditemukan (cek path Modules.GetFarmAsync)")
+	if not ok2 or not farm then
+		setStatus("Farm belum ditemukan")
 		return
 	end
 
@@ -309,44 +273,43 @@ local function tryOnePlacement()
 	end
 
 	local tools = collectEggTools()
-	if #tools == 0 then
-		setStatus("Tidak ada egg di inventory")
-		running = false
-		startBtn.Text = "▶ Start Auto Place"
-		startBtn.BackgroundColor3 = Color3.fromRGB(0, 180, 80)
+	if #tools==0 then
+		setStatus("Tidak ada egg")
+		running=false
+		startBtn.Text="▶ Start Auto Place"
+		startBtn.BackgroundColor3=Color3.fromRGB(0,180,80)
 		return
 	end
 
 	local slots = getLayoutSlots(eggFolder)
-	if #slots == 0 then
-		setStatus("Model 'contoh egg' tidak ditemukan")
-		running = false
+	if #slots==0 then
+		setStatus("Model contoh egg tidak ditemukan")
+		running=false
 		return
 	end
 
-	local placedPositions = getPlacedPositions(eggFolder)
-	local targetSlot = nil
-	for _, slot in ipairs(slots) do
-		local key = slotKey(slot)
-		if isSlotFree(slot, placedPositions) and (slotAttempts[key] or 0) < 3 then
-			targetSlot = slot
-			break
+	local placed = getPlacedPositions(eggFolder)
+	local target = nil
+	for _,s in ipairs(slots) do
+		local k = slotKey(s)
+		if isSlotFree(s, placed) and (slotAttempts[k] or 0) < 3 then
+			target=s; break
 		end
 	end
 
-	if not targetSlot then
-		setStatus("Semua slot terisi atau tidak bisa diklik")
-		running = false
+	if not target then
+		setStatus("Semua slot terisi")
+		running=false
 		return
 	end
 
-	setStatus("Menempatkan egg (sisa " .. #tools .. ")...")
-	local success = placeEggAtSlot(tools[1], targetSlot, eggFolder)
+	setStatus("Menempatkan egg (sisa "..#tools..")...")
+	local success = placeEggAtSlot(tools[1], target, eggFolder)
 	if success then
-		slotAttempts = {}
+		slotAttempts={}
 	else
-		local key = slotKey(targetSlot)
-		slotAttempts[key] = (slotAttempts[key] or 0) + 1
+		local k = slotKey(target)
+		slotAttempts[k] = (slotAttempts[k] or 0)+1
 	end
 end
 
@@ -355,49 +318,67 @@ task.spawn(function()
 	while true do
 		task.wait(0.8)
 		if running then
-			local ok, err = pcall(tryOnePlacement)
-			if not ok then
-				setStatus("Error: " .. tostring(err))
-				warn("[DEBUG] Loop error:", err)
+			local ok3, err = pcall(tryOnePlacement)
+			if not ok3 then
+				setStatus("Error: "..tostring(err))
+				warn("[AUTOEGG] "..tostring(err))
 			end
 		end
 	end
 end)
 
--- ==================== TOMBOL START ====================
+-- Tombol Start/Stop
 startBtn.MouseButton1Click:Connect(function()
 	running = not running
 	if running then
 		startBtn.Text = "⏹ Stop"
-		startBtn.BackgroundColor3 = Color3.fromRGB(180, 0, 0)
-		setStatus("Aktif - mencari egg...")
+		startBtn.BackgroundColor3 = Color3.fromRGB(180,0,0)
+		setStatus("Aktif")
 	else
 		startBtn.Text = "▶ Start Auto Place"
-		startBtn.BackgroundColor3 = Color3.fromRGB(0, 180, 80)
+		startBtn.BackgroundColor3 = Color3.fromRGB(0,180,80)
 		setStatus("Dihentikan")
 	end
 end)
 
--- ==================== DRAG ====================
-local dragging = false
-local dragInput, mousePos, framePos
-floatBtn.InputBegan:Connect(function(input)
-	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-		dragging = true
-		mousePos = input.Position
-		framePos = floatBtn.Position
-	end
-end)
-floatBtn.InputChanged:Connect(function(input)
-	if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.TouchMovement then
-		dragInput = input
-	end
-end)
-UserInputService.InputChanged:Connect(function(input)
-	if input == dragInput and dragging then
-		local delta = input.Position - mousePos
-		floatBtn.Position = UDim2.new(framePos.X.Scale, framePos.X.Offset + delta.X, framePos.Y.Scale, framePos.Y.Offset + delta.Y)
+-- Toggle dengan tombol P
+UserInputService.InputBegan:Connect(function(input, gameProcessed)
+	if gameProcessed then return end
+	if input.KeyCode == Enum.KeyCode.P then
+		running = not running
+		slotAttempts={}
+		if running then
+			startBtn.Text="⏹ Stop"
+			startBtn.BackgroundColor3=Color3.fromRGB(180,0,0)
+			setStatus("Aktif (P)")
+		else
+			startBtn.Text="▶ Start Auto Place"
+			startBtn.BackgroundColor3=Color3.fromRGB(0,180,80)
+			setStatus("Dihentikan (P)")
+		end
 	end
 end)
 
-print("[DEBUG] Script Auto Place Egg selesai dimuat.")
+-- Drag tombol floating
+local dragging=false
+local dragInput, mousePos, framePos
+floatBtn.InputBegan:Connect(function(input)
+	if input.UserInputType==Enum.UserInputType.MouseButton1 or input.UserInputType==Enum.UserInputType.Touch then
+		dragging=true
+		mousePos=input.Position
+		framePos=floatBtn.Position
+	end
+end)
+floatBtn.InputChanged:Connect(function(input)
+	if input.UserInputType==Enum.UserInputType.MouseMovement or input.UserInputType==Enum.UserInputType.TouchMovement then
+		dragInput=input
+	end
+end)
+UserInputService.InputChanged:Connect(function(input)
+	if input==dragInput and dragging then
+		local delta = input.Position - mousePos
+		floatBtn.Position = UDim2.new(framePos.X.Scale, framePos.X.Offset+delta.X, framePos.Y.Scale, framePos.Y.Offset+delta.Y)
+	end
+end)
+
+print("[AUTOEGG] Script selesai dimuat. Tombol ≡ muncul di layar.")
