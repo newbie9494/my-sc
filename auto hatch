@@ -3199,8 +3199,8 @@ local PosOverlay = create("TextButton", {
 })
 
 local PosBox = create("Frame", {
-    Size = UDim2.fromOffset(380, 540),
-    Position = UDim2.new(0.5, -190, 0.5, -270),
+    Size = UDim2.fromOffset(340, 430),
+    Position = UDim2.new(0.5, -170, 0.5, -215),
     BackgroundColor3 = Color3.fromRGB(18, 18, 22),
     ZIndex = 41,
     Parent = PosOverlay,
@@ -3237,6 +3237,25 @@ addStroke(PosCloseBtn, THEME.AccentDim, 1.2)
 PosCloseBtn.MouseButton1Click:Connect(function()
     PosOverlay.Visible = false
 end)
+
+-- Scrollable content container (everything below title bar)
+local contentScroll = create("ScrollingFrame", {
+    Size = UDim2.new(1, -16, 1, -44),
+    Position = UDim2.fromOffset(8, 40),
+    BackgroundTransparency = 1,
+    BorderSizePixel = 0,
+    CanvasSize = UDim2.new(1, 0, 0, 620),
+    ScrollBarThickness = 6,
+    ZIndex = 42,
+    Parent = PosBox,
+})
+local contentPadding = create("UIPadding", {
+    PaddingLeft = UDim.new(0, 8),
+    PaddingRight = UDim.new(0, 8),
+    PaddingTop = UDim.new(0, 2),
+    PaddingBottom = UDim.new(0, 8),
+    Parent = contentScroll,
+})
 
 --// Manual Spawn Spot helpers (player-marked egg placement locations)
 -- Marks a spot at the character's feet by snapping down to the owned Can_Plant.
@@ -3323,7 +3342,7 @@ do
         TextColor3 = THEME.TextSecondary,
         TextXAlignment = Enum.TextXAlignment.Left,
         ZIndex = 42,
-        Parent = PosBox,
+        Parent = contentScroll,
     })
 
     local modeBtns = {}
@@ -3337,7 +3356,7 @@ do
             TextSize = 10,
             TextColor3 = THEME.TextSecondary,
             ZIndex = 42,
-            Parent = PosBox,
+            Parent = contentScroll,
         })
         addCorner(b, 6)
         local st = addStroke(b, THEME.Border, 1)
@@ -3360,7 +3379,7 @@ do
         TextColor3 = THEME.TextSecondary,
         TextXAlignment = Enum.TextXAlignment.Left,
         ZIndex = 42,
-        Parent = PosBox,
+        Parent = contentScroll,
     })
 
     local sideBtns = {}
@@ -3374,7 +3393,7 @@ do
             TextSize = 10,
             TextColor3 = THEME.TextSecondary,
             ZIndex = 42,
-            Parent = PosBox,
+            Parent = contentScroll,
         })
         addCorner(b, 6)
         local st = addStroke(b, THEME.Border, 1)
@@ -3397,7 +3416,7 @@ do
         TextColor3 = THEME.TextSecondary,
         TextXAlignment = Enum.TextXAlignment.Left,
         ZIndex = 42,
-        Parent = PosBox,
+        Parent = contentScroll,
     })
 
     local patDefs = {
@@ -3416,7 +3435,7 @@ do
             TextSize = 10,
             TextColor3 = THEME.TextSecondary,
             ZIndex = 42,
-            Parent = PosBox,
+            Parent = contentScroll,
         })
         addCorner(b, 6)
         local st = addStroke(b, THEME.Border, 1)
@@ -3439,7 +3458,7 @@ do
             TextColor3 = THEME.TextPrimary,
             TextXAlignment = Enum.TextXAlignment.Left,
             ZIndex = 42,
-            Parent = PosBox,
+            Parent = contentScroll,
         })
         local box = create("TextBox", {
             Size = UDim2.fromOffset(110, 24),
@@ -3451,7 +3470,7 @@ do
             TextColor3 = THEME.TextPrimary,
             ClearTextOnFocus = false,
             ZIndex = 42,
-            Parent = PosBox,
+            Parent = contentScroll,
         })
         addCorner(box, 6)
         addStroke(box, THEME.Border, 1)
@@ -3479,7 +3498,7 @@ do
         TextSize = 10,
         TextColor3 = THEME.Accent,
         ZIndex = 42,
-        Parent = PosBox,
+        Parent = contentScroll,
     })
     addCorner(setMyPosBtn, 6)
     addStroke(setMyPosBtn, THEME.AccentDim, 1)
@@ -3528,7 +3547,7 @@ do
         TextSize = 10,
         TextColor3 = THEME.TextPrimary,
         ZIndex = 42,
-        Parent = PosBox,
+        Parent = contentScroll,
     })
     addCorner(resetPosBtn, 6)
     addStroke(resetPosBtn, THEME.Border, 1)
@@ -3554,7 +3573,7 @@ do
         TextSize = 10,
         TextColor3 = THEME.AccentBright,
         ZIndex = 42,
-        Parent = PosBox,
+        Parent = contentScroll,
     })
     addCorner(markSpotBtn, 6)
     addStroke(markSpotBtn, THEME.Accent, 1)
@@ -3572,7 +3591,7 @@ do
         TextSize = 10,
         TextColor3 = THEME.Red,
         ZIndex = 42,
-        Parent = PosBox,
+        Parent = contentScroll,
     })
     addCorner(clearSpotBtn, 6)
     addStroke(clearSpotBtn, THEME.Red, 1)
@@ -3591,7 +3610,7 @@ do
         TextColor3 = THEME.TextSecondary,
         TextXAlignment = Enum.TextXAlignment.Left,
         ZIndex = 42,
-        Parent = PosBox,
+        Parent = contentScroll,
     })
 
     local spotListContainer = create("Frame", {
@@ -3599,7 +3618,7 @@ do
         Position = UDim2.fromOffset(12, 354),
         BackgroundColor3 = THEME.BgInput,
         ZIndex = 42,
-        Parent = PosBox,
+        Parent = contentScroll,
     })
     addCorner(spotListContainer, 6)
     addStroke(spotListContainer, THEME.Border, 1)
@@ -3678,7 +3697,7 @@ do
         TextColor3 = THEME.TextMuted,
         TextXAlignment = Enum.TextXAlignment.Left,
         ZIndex = 42,
-        Parent = PosBox,
+        Parent = contentScroll,
     })
 
     create("TextLabel", {
@@ -3691,7 +3710,7 @@ do
         TextColor3 = THEME.TextSecondary,
         TextXAlignment = Enum.TextXAlignment.Left,
         ZIndex = 42,
-        Parent = PosBox,
+        Parent = contentScroll,
     })
 
     openPosModal = function(keepOpen)
