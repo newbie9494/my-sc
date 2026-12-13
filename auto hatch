@@ -940,6 +940,7 @@ local function placeEggAtSlot(tool, slotPos, eggFolder)
 	end
 	return false
 end
+
 -- ============================ MAIN PLACEMENT ===============================
 local function tryOnePlacement()
 	local farm = GetFarmAsync(LocalPlayer)
@@ -1035,6 +1036,7 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
 		end
 	end
 end)
+
 
 local function waitEggsRemoved(eggList, timeoutSec)
     local deadline = os.clock() + (timeoutSec or 6)
@@ -1736,7 +1738,7 @@ local MinimizeBtn = create("TextButton", {
     Position = UDim2.new(1, -34, 0, 6),
     BackgroundColor3 = THEME.BgCard,
     Font = Enum.Font.GothamBold,
-    Text = "−",
+    Text = "âˆ’",
     TextSize = 16,
     TextColor3 = THEME.TextPrimary,
     Parent = Header,
@@ -1750,7 +1752,7 @@ local ResetPosBtn = create("TextButton", {
     Position = UDim2.new(1, -68, 0, 6),
     BackgroundColor3 = THEME.BgCard,
     Font = Enum.Font.GothamBold,
-    Text = "↻",
+    Text = "â†»",
     TextSize = 14,
     TextColor3 = THEME.TextPrimary,
     Parent = Header,
@@ -1900,7 +1902,7 @@ StartBtn = create("TextButton", {
     Position = UDim2.fromOffset(0, 3),
     BackgroundColor3 = THEME.BgDimBtn,
     Font = Enum.Font.GothamBlack,
-    Text = "⚡ START",
+    Text = "âš¡ START",
     TextSize = 12,
     TextColor3 = THEME.TextMuted,
     Parent = BottomBar,
@@ -1949,7 +1951,7 @@ for i, sName in ipairs(SubTabNames) do
         Size = UDim2.fromOffset(isGear and 34 or 84, 28),
         BackgroundColor3 = THEME.BgCard,
         Font = Enum.Font.GothamBold,
-        Text = isGear and "⚙" or sName,
+        Text = isGear and "âš™" or sName,
         TextSize = isGear and 15 or 11,
         TextColor3 = THEME.TextSecondary,
         LayoutOrder = i,
@@ -2107,7 +2109,7 @@ local function buildTeamTab(teamName)
         Position = UDim2.fromOffset(0, 108),
         BackgroundTransparency = 1,
         Font = Enum.Font.GothamMedium,
-        Text = "Select Pet (" .. teamName .. " • ❤ Fav Only)",
+        Text = "Select Pet (" .. teamName .. " â€¢ â¤ Fav Only)",
         TextSize = 11,
         TextColor3 = THEME.TextSecondary,
         TextXAlignment = Enum.TextXAlignment.Left,
@@ -2208,7 +2210,7 @@ local function buildTeamTab(teamName)
                     Size = UDim2.new(1, -6, 0, 26),
                     BackgroundColor3 = isSelected and THEME.Accent or THEME.BgCard,
                     Font = Enum.Font.GothamBold,
-                    Text = "  ❤ " .. pet.Display,
+                    Text = "  â¤ " .. pet.Display,
                     TextSize = 11,
                     TextColor3 = isSelected and THEME.TextDark or THEME.TextPrimary,
                     TextXAlignment = Enum.TextXAlignment.Left,
@@ -2435,7 +2437,7 @@ create("TextLabel", {
     Position = UDim2.fromOffset(12, 4),
     BackgroundTransparency = 1,
     Font = Enum.Font.GothamBold,
-    Text = "🥚 Egg Placement & Manual Spots",
+    Text = "ðŸ¥š Egg Placement & Manual Spots",
     TextSize = 12,
     TextColor3 = THEME.Accent,
     TextXAlignment = Enum.TextXAlignment.Left,
@@ -2716,7 +2718,7 @@ do
         Position = UDim2.fromOffset(12, 262),
         BackgroundColor3 = THEME.BgCard,
         Font = Enum.Font.GothamBold,
-        Text = "📍 Center ke Posisiku",
+        Text = "ðŸ“ Center ke Posisiku",
         TextSize = 10,
         TextColor3 = THEME.Accent,
         ZIndex = 42,
@@ -2779,7 +2781,7 @@ do
         Position = UDim2.new(1, -174, 0, 262),
         BackgroundColor3 = THEME.BgCard,
         Font = Enum.Font.GothamBold,
-        Text = "↺ Reset Tengah Plot",
+        Text = "â†º Reset Tengah Plot",
         TextSize = 10,
         TextColor3 = THEME.TextPrimary,
         ZIndex = 42,
@@ -2805,7 +2807,7 @@ do
         Position = UDim2.fromOffset(12, 300),
         BackgroundColor3 = THEME.BgDimBtn,
         Font = Enum.Font.GothamBold,
-        Text = "📍 Tandai Lokasi (di Karakter)",
+        Text = "ðŸ“ Tandai Lokasi (di Karakter)",
         TextSize = 10,
         TextColor3 = THEME.AccentBright,
         ZIndex = 42,
@@ -2823,7 +2825,7 @@ do
         Position = UDim2.new(1, -174, 0, 300),
         BackgroundColor3 = THEME.BgDimBtn,
         Font = Enum.Font.GothamBold,
-        Text = "🗑 Hapus Semua Spot",
+        Text = "ðŸ—‘ Hapus Semua Spot",
         TextSize = 10,
         TextColor3 = THEME.Red,
         ZIndex = 42,
@@ -3006,7 +3008,7 @@ do
         Position = UDim2.fromOffset(0, 1),
         BackgroundColor3 = THEME.BgInput,
         Font = Enum.Font.GothamBold,
-        Text = "🥚 " .. State.Config.SelectedEgg .. "  ▼",
+        Text = "ðŸ¥š " .. State.Config.SelectedEgg .. "  â–¼",
         TextSize = 10,
         TextColor3 = THEME.TextPrimary,
         TextTruncate = Enum.TextTruncate.AtEnd,
@@ -3133,7 +3135,7 @@ do
         Position = UDim2.fromOffset(76, 3),
         BackgroundColor3 = THEME.BgInput,
         Font = Enum.Font.GothamBold,
-        Text = "📍 Pos",
+        Text = "ðŸ“ Pos",
         TextSize = 10,
         TextColor3 = THEME.Accent,
         Parent = sellModeRow,
@@ -3150,7 +3152,7 @@ do
         Position = UDim2.fromOffset(146, 3),
         BackgroundColor3 = Color3.fromRGB(26, 46, 32),
         Font = Enum.Font.GothamBold,
-        Text = "🥚 Place Now",
+        Text = "ðŸ¥š Place Now",
         TextSize = 10,
         TextColor3 = THEME.Green,
         Parent = sellModeRow,
@@ -3261,7 +3263,7 @@ do
     })
     create("UIListLayout", { Padding = UDim.new(0, 5), SortOrder = Enum.SortOrder.LayoutOrder, Parent = rulesScroll })
 
-    -- Row 5 (Bottom): Select Pet Type -> [Select Pet... ▼]
+    -- Row 5 (Bottom): Select Pet Type -> [Select Pet... â–¼]
     local selectTypeBar = create("Frame", {
         Size = UDim2.new(1, 0, 0, 30),
         Position = UDim2.new(0, 0, 1, -30),
@@ -3286,7 +3288,7 @@ do
         Position = UDim2.new(1, -210, 0, 2),
         BackgroundColor3 = THEME.BgInput,
         Font = Enum.Font.GothamBold,
-        Text = "Select Pet...          ▼",
+        Text = "Select Pet...          â–¼",
         TextSize = 11,
         TextColor3 = THEME.TextPrimary,
         Parent = selectTypeBar,
@@ -3352,7 +3354,7 @@ do
                     statusTxt = "<font color=\"#3ECF6E\">" .. keepTag .. "</font>"
                 else
                     statusTxt = string.format(
-                        "<font color=\"#DC3E3E\">&lt; %s SELL</font>  <font color=\"#787A88\">|</font>  <font color=\"#3ECF6E\">≥ %s %s</font>",
+                        "<font color=\"#DC3E3E\">&lt; %s SELL</font>  <font color=\"#787A88\">|</font>  <font color=\"#3ECF6E\">â‰¥ %s %s</font>",
                         kgStr,
                         kgStr,
                         keepTag
@@ -3489,7 +3491,7 @@ do
                 local cnt = counts[eggName] or 0
                 local hatchTime = PetEggs[eggName] and PetEggs[eggName].HatchTime or 0
                 table.insert(list, {
-                    Label = string.format("%s  (x%d • %ds)", eggName, cnt, hatchTime),
+                    Label = string.format("%s  (x%d â€¢ %ds)", eggName, cnt, hatchTime),
                     Value = eggName,
                     Selected = (State.Config.SelectedEgg == eggName),
                     Dim = (cnt == 0),
@@ -3499,7 +3501,7 @@ do
         end, function(chosenEgg)
             State.Config.SelectedEgg = chosenEgg
             State.Session.InitialEggCount = getEggInventoryCounts()[chosenEgg] or 0
-            eggDropdownBtn.Text = "🥚 " .. chosenEgg .. "  ▼"
+            eggDropdownBtn.Text = "ðŸ¥š " .. chosenEgg .. "  â–¼"
             saveConfig()
         end)
     end)
@@ -3545,7 +3547,7 @@ do
 end
 
 --// =====================================================
---// SUB-TAB: SETTINGS (⚙)
+--// SUB-TAB: SETTINGS (âš™)
 --// =====================================================
 do
     local sFrame = SubTabFrames["Settings"]
@@ -3615,7 +3617,7 @@ do
             Position = UDim2.new(xScale, xOff, 0, y),
             BackgroundColor3 = State.Config[key] and THEME.Accent or THEME.BgInput,
             Font = Enum.Font.GothamBold,
-            Text = (State.Config[key] and "✓ " or "✗ ") .. label,
+            Text = (State.Config[key] and "âœ“ " or "âœ— ") .. label,
             TextSize = 10,
             TextColor3 = State.Config[key] and THEME.TextDark or THEME.TextSecondary,
             Parent = card,
@@ -3623,7 +3625,7 @@ do
         addCorner(btn, 6)
         local function refresh()
             btn.BackgroundColor3 = State.Config[key] and THEME.Accent or THEME.BgInput
-            btn.Text = (State.Config[key] and "✓ " or "✗ ") .. label
+            btn.Text = (State.Config[key] and "âœ“ " or "âœ— ") .. label
             btn.TextColor3 = State.Config[key] and THEME.TextDark or THEME.TextSecondary
         end
         if key == "EspEnabled" then
@@ -3729,3 +3731,412 @@ do
         TextSize = 11,
         TextColor3 = THEME.TextPrimary,
         ClearTextOnFocus = false,
+        Parent = top,
+    })
+    addCorner(bagSearch, 6)
+    addStroke(bagSearch, THEME.Border, 1)
+
+    local bagRefresh = create("TextButton", {
+        Size = UDim2.fromOffset(72, 26),
+        Position = UDim2.new(1, -72, 0, 0),
+        BackgroundColor3 = THEME.BgCard,
+        Font = Enum.Font.GothamBold,
+        Text = "Refresh",
+        TextSize = 11,
+        TextColor3 = THEME.Accent,
+        Parent = top,
+    })
+    addCorner(bagRefresh, 6)
+    addStroke(bagRefresh, THEME.Border, 1)
+
+    local bagScroll = create("ScrollingFrame", {
+        Size = UDim2.new(1, -16, 1, -46),
+        Position = UDim2.fromOffset(8, 42),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        ScrollBarThickness = 4,
+        ScrollBarImageColor3 = THEME.Accent,
+        AutomaticCanvasSize = Enum.AutomaticSize.Y,
+        CanvasSize = UDim2.fromScale(0, 0),
+        Parent = bagPage,
+    })
+    create("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder, Parent = bagScroll })
+
+    local function renderBag()
+        for _, c in ipairs(bagScroll:GetChildren()) do
+            if c:IsA("Frame") then c:Destroy() end
+        end
+        local q = string.lower(bagSearch.Text or "")
+        local pets = getAllOwnedPets()
+        for idx, p in ipairs(pets) do
+            if q == "" or string.find(string.lower(p.Display), q, 1, true) then
+                local row = create("Frame", {
+                    Size = UDim2.new(1, -6, 0, 26),
+                    BackgroundColor3 = THEME.BgCard,
+                    LayoutOrder = idx,
+                    Parent = bagScroll,
+                })
+                addCorner(row, 6)
+                addStroke(row, p.IsFavorite and THEME.AccentDim or THEME.Border, 1)
+                create("TextLabel", {
+                    Size = UDim2.new(1, -70, 1, 0),
+                    Position = UDim2.fromOffset(8, 0),
+                    BackgroundTransparency = 1,
+                    Font = Enum.Font.GothamBold,
+                    Text = (p.IsFavorite and "â¤ " or "") .. p.Display,
+                    TextSize = 11,
+                    TextColor3 = p.IsFavorite and THEME.Accent or THEME.TextPrimary,
+                    TextXAlignment = Enum.TextXAlignment.Left,
+                    TextTruncate = Enum.TextTruncate.AtEnd,
+                    Parent = row,
+                })
+                create("TextLabel", {
+                    Size = UDim2.fromOffset(60, 20),
+                    Position = UDim2.new(1, -64, 0, 3),
+                    BackgroundTransparency = 1,
+                    Font = Enum.Font.GothamBold,
+                    Text = isPetInAnyTeam(p.UUID) and "TEAM" or (p.IsFavorite and "FAV" or "UNFAV"),
+                    TextSize = 10,
+                    TextColor3 = isPetInAnyTeam(p.UUID) and THEME.Blue or (p.IsFavorite and THEME.Green or THEME.TextSecondary),
+                    Parent = row,
+                })
+            end
+        end
+    end
+    bagRefresh.MouseButton1Click:Connect(renderBag)
+    bagSearch:GetPropertyChangedSignal("Text"):Connect(renderBag)
+    onBagOpened = renderBag
+    renderBag()
+end
+
+--// =====================================================
+--// PAGE 3: MISC (Rejoin Server, Discord Webhook, Anti-AFK)
+--// =====================================================
+do
+    local miscPage = SidebarPages["MISC"]
+    local miscScroll = create("ScrollingFrame", {
+        Size = UDim2.new(1, -16, 1, -16),
+        Position = UDim2.fromOffset(8, 8),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        ScrollBarThickness = 4,
+        ScrollBarImageColor3 = THEME.Accent,
+        AutomaticCanvasSize = Enum.AutomaticSize.Y,
+        CanvasSize = UDim2.fromScale(0, 0),
+        Parent = miscPage,
+    })
+    create("UIListLayout", { Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder, Parent = miscScroll })
+
+    -- Card 1: Server & Rejoin
+    local rejoinCard = create("Frame", {
+        Size = UDim2.new(1, -6, 0, 108),
+        BackgroundColor3 = THEME.BgCard,
+        LayoutOrder = 1,
+        Parent = miscScroll,
+    })
+    addCorner(rejoinCard, 8)
+    addStroke(rejoinCard, THEME.Border, 1)
+
+    create("TextLabel", {
+        Size = UDim2.new(1, -16, 0, 22),
+        Position = UDim2.fromOffset(10, 6),
+        BackgroundTransparency = 1,
+        Font = Enum.Font.GothamBold,
+        Text = "Server & Rejoin",
+        TextSize = 12,
+        TextColor3 = THEME.Accent,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        Parent = rejoinCard,
+    })
+
+    local rejoinNowBtn = create("TextButton", {
+        Size = UDim2.new(0.48, -12, 0, 28),
+        Position = UDim2.fromOffset(10, 34),
+        BackgroundColor3 = THEME.Accent,
+        Font = Enum.Font.GothamBold,
+        Text = "ðŸ”„ Rejoin Server",
+        TextSize = 11,
+        TextColor3 = THEME.TextDark,
+        Parent = rejoinCard,
+    })
+    addCorner(rejoinNowBtn, 6)
+    rejoinNowBtn.MouseButton1Click:Connect(function()
+        rejoinNowBtn.Text = "REJOINING..."
+        setStatus("Rejoining server...")
+        rejoinServer()
+        rejoinNowBtn.Text = "ðŸ”„ Rejoin Server"
+    end)
+
+    local autoRejoinBtn = create("TextButton", {
+        Size = UDim2.new(0.48, -12, 0, 28),
+        Position = UDim2.new(0.5, 2, 0, 34),
+        BackgroundColor3 = State.Config.AutoRejoin and THEME.Accent or THEME.BgInput,
+        Font = Enum.Font.GothamBold,
+        Text = (State.Config.AutoRejoin and "âœ“ " or "âœ— ") .. "Auto-Rejoin Kick/DC",
+        TextSize = 10,
+        TextColor3 = State.Config.AutoRejoin and THEME.TextDark or THEME.TextSecondary,
+        Parent = rejoinCard,
+    })
+    addCorner(autoRejoinBtn, 6)
+    autoRejoinBtn.MouseButton1Click:Connect(function()
+        State.Config.AutoRejoin = not State.Config.AutoRejoin
+        saveConfig()
+        autoRejoinBtn.BackgroundColor3 = State.Config.AutoRejoin and THEME.Accent or THEME.BgInput
+        autoRejoinBtn.TextColor3 = State.Config.AutoRejoin and THEME.TextDark or THEME.TextSecondary
+        autoRejoinBtn.Text = (State.Config.AutoRejoin and "âœ“ " or "âœ— ") .. "Auto-Rejoin Kick/DC"
+    end)
+
+    local antiAfkEnabled = true
+    local afkBtn = create("TextButton", {
+        Size = UDim2.new(1, -20, 0, 26),
+        Position = UDim2.fromOffset(10, 70),
+        BackgroundColor3 = THEME.Accent,
+        Font = Enum.Font.GothamBold,
+        Text = "âœ“ Anti-AFK (Active)",
+        TextSize = 11,
+        TextColor3 = THEME.TextDark,
+        Parent = rejoinCard,
+    })
+    addCorner(afkBtn, 6)
+    afkBtn.MouseButton1Click:Connect(function()
+        antiAfkEnabled = not antiAfkEnabled
+        afkBtn.BackgroundColor3 = antiAfkEnabled and THEME.Accent or THEME.BgInput
+        afkBtn.TextColor3 = antiAfkEnabled and THEME.TextDark or THEME.TextSecondary
+        afkBtn.Text = antiAfkEnabled and "âœ“ Anti-AFK (Active)" or "âœ— Anti-AFK (Off)"
+    end)
+
+    LocalPlayer.Idled:Connect(function()
+        if antiAfkEnabled then
+            pcall(function()
+                local VirtualUser = game:GetService("VirtualUser")
+                VirtualUser:CaptureController()
+                VirtualUser:ClickButton2(Vector2.new())
+            end)
+        end
+    end)
+
+    -- Card 2: Discord Webhook (Cycle Summary)
+    local whCard = create("Frame", {
+        Size = UDim2.new(1, -6, 0, 128),
+        BackgroundColor3 = THEME.BgCard,
+        LayoutOrder = 2,
+        Parent = miscScroll,
+    })
+    addCorner(whCard, 8)
+    addStroke(whCard, THEME.Border, 1)
+
+    create("TextLabel", {
+        Size = UDim2.new(1, -16, 0, 22),
+        Position = UDim2.fromOffset(10, 6),
+        BackgroundTransparency = 1,
+        Font = Enum.Font.GothamBold,
+        Text = "Discord Webhook (Cycle Summary)",
+        TextSize = 12,
+        TextColor3 = THEME.Accent,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        Parent = whCard,
+    })
+
+    local whUrlBox = create("TextBox", {
+        Size = UDim2.new(1, -20, 0, 26),
+        Position = UDim2.fromOffset(10, 32),
+        BackgroundColor3 = THEME.BgInput,
+        Font = Enum.Font.Gotham,
+        PlaceholderText = "Paste Discord Webhook URL here...",
+        PlaceholderColor3 = THEME.TextSecondary,
+        Text = tostring(State.Config.WebhookUrl or ""),
+        TextSize = 10,
+        TextColor3 = THEME.TextPrimary,
+        ClearTextOnFocus = false,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        Parent = whCard,
+    })
+    addCorner(whUrlBox, 6)
+    addStroke(whUrlBox, THEME.Border, 1)
+    whUrlBox.FocusLost:Connect(function()
+        State.Config.WebhookUrl = tostring(whUrlBox.Text or "")
+        saveConfig()
+    end)
+
+    local whToggleBtn = create("TextButton", {
+        Size = UDim2.new(0.48, -12, 0, 28),
+        Position = UDim2.fromOffset(10, 64),
+        BackgroundColor3 = State.Config.WebhookEnabled and THEME.Accent or THEME.BgInput,
+        Font = Enum.Font.GothamBold,
+        Text = State.Config.WebhookEnabled and "âœ“ Webhook: ON" or "âœ— Webhook: OFF",
+        TextSize = 10,
+        TextColor3 = State.Config.WebhookEnabled and THEME.TextDark or THEME.TextSecondary,
+        Parent = whCard,
+    })
+    addCorner(whToggleBtn, 6)
+    whToggleBtn.MouseButton1Click:Connect(function()
+        State.Config.WebhookEnabled = not State.Config.WebhookEnabled
+        State.Config.WebhookUrl = tostring(whUrlBox.Text or "")
+        saveConfig()
+        whToggleBtn.BackgroundColor3 = State.Config.WebhookEnabled and THEME.Accent or THEME.BgInput
+        whToggleBtn.TextColor3 = State.Config.WebhookEnabled and THEME.TextDark or THEME.TextSecondary
+        whToggleBtn.Text = State.Config.WebhookEnabled and "âœ“ Webhook: ON" or "âœ— Webhook: OFF"
+    end)
+
+    local whTestBtn = create("TextButton", {
+        Size = UDim2.new(0.48, -12, 0, 28),
+        Position = UDim2.new(0.5, 2, 0, 64),
+        BackgroundColor3 = THEME.BgInput,
+        Font = Enum.Font.GothamBold,
+        Text = "ðŸ“¨ Test Webhook",
+        TextSize = 10,
+        TextColor3 = THEME.Accent,
+        Parent = whCard,
+    })
+    addCorner(whTestBtn, 6)
+    addStroke(whTestBtn, THEME.AccentDim, 1)
+    whTestBtn.MouseButton1Click:Connect(function()
+        State.Config.WebhookUrl = tostring(whUrlBox.Text or "")
+        saveConfig()
+        task.spawn(function()
+            setStatus("Mengirim test webhook...")
+            local ok, msg = sendCycleWebhook({
+                CycleDuration = 84,
+                BrontoByType = {},
+                LuckyFromHatch = 0,
+                LuckyFromSell = 0,
+                PetsSold = 0,
+            }, true)
+            setStatus(ok and "Test webhook terkirim!" or ("Webhook gagal: " .. msg))
+        end)
+    end)
+
+    create("TextLabel", {
+        Size = UDim2.new(1, -20, 0, 24),
+        Position = UDim2.fromOffset(10, 98),
+        BackgroundTransparency = 1,
+        Font = Enum.Font.Gotham,
+        Text = "Mengirim statistik cycle (Total Hatched, Bronto, Ping, Pet Bag, Eggs Remaining, Lucky Back) setiap cycle.",
+        TextSize = 9,
+        TextColor3 = THEME.TextSecondary,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        Parent = whCard,
+    })
+
+    -- Card 3: Quick Actions & Script Control
+    local utilCard = create("Frame", {
+        Size = UDim2.new(1, -6, 0, 114),
+        BackgroundColor3 = THEME.BgCard,
+        LayoutOrder = 3,
+        Parent = miscScroll,
+    })
+    addCorner(utilCard, 8)
+    addStroke(utilCard, THEME.Border, 1)
+
+    create("TextLabel", {
+        Size = UDim2.new(1, -16, 0, 22),
+        Position = UDim2.fromOffset(10, 6),
+        BackgroundTransparency = 1,
+        Font = Enum.Font.GothamBold,
+        Text = "Quick Actions",
+        TextSize = 12,
+        TextColor3 = THEME.Accent,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        Parent = utilCard,
+    })
+
+    local placeEggNowBtn = create("TextButton", {
+        Size = UDim2.new(0.48, -12, 0, 28),
+        Position = UDim2.fromOffset(10, 34),
+        BackgroundColor3 = Color3.fromRGB(26, 46, 32),
+        Font = Enum.Font.GothamBold,
+        Text = "ðŸ¥š Place Egg Now",
+        TextSize = 10,
+        TextColor3 = THEME.Green,
+        Parent = utilCard,
+    })
+    addCorner(placeEggNowBtn, 6)
+    addStroke(placeEggNowBtn, THEME.Green, 1)
+    placeEggNowBtn.MouseButton1Click:Connect(function()
+        if isManualPlacing then return end
+        isManualPlacing = true
+        task.spawn(function()
+            local ok, err = pcall(function()
+                tryOnePlacement()
+            end)
+            if not ok then
+                warn("[R-HUB] Place Egg Now Error:", err)
+                setStatus("Place Egg Error: " .. tostring(err))
+            end
+            isManualPlacing = false
+        end)
+    end)
+
+    local hatchAllNowBtn = create("TextButton", {
+        Size = UDim2.new(0.48, -12, 0, 28),
+        Position = UDim2.new(0.5, 2, 0, 34),
+        BackgroundColor3 = THEME.BgInput,
+        Font = Enum.Font.GothamBold,
+        Text = "Hatch All Ready Eggs Now",
+        TextSize = 10,
+        TextColor3 = THEME.TextPrimary,
+        Parent = utilCard,
+    })
+    addCorner(hatchAllNowBtn, 6)
+    addStroke(hatchAllNowBtn, THEME.Border, 1)
+    hatchAllNowBtn.MouseButton1Click:Connect(function()
+        PetEggServiceRE:FireServer("HatchAllPets")
+    end)
+
+    local destroyBtn = create("TextButton", {
+        Size = UDim2.new(1, -20, 0, 28),
+        Position = UDim2.fromOffset(10, 70),
+        BackgroundColor3 = Color3.fromRGB(65, 24, 24),
+        Font = Enum.Font.GothamBold,
+        Text = "Unload / Close Script UI",
+        TextSize = 10,
+        TextColor3 = Color3.new(1, 1, 1),
+        Parent = utilCard,
+    })
+    addCorner(destroyBtn, 6)
+    destroyBtn.MouseButton1Click:Connect(function()
+        stopAutoHatch()
+        unlockCameraZoom()
+        State.Config.EspEnabled = false
+        clearAllEggESPs()
+        if ReadyEggConn then
+            ReadyEggConn:Disconnect()
+            ReadyEggConn = nil
+        end
+        ScreenGui:Destroy()
+    end)
+end
+
+--// Live Status & Egg ESP Ticker
+task.spawn(function()
+    while ScreenGui.Parent do
+        pcall(function()
+            local allEggs, readyEggs = getMyPlacedEggs()
+            local junkList = classifyBackpackPets()
+            local maxT = math.min(tonumber(State.Config.MaxEggs) or 3, getMaxEggsLimit())
+            if JunkCountLabel then
+                JunkCountLabel.Text = string.format(
+                    "Eggs: %d/%d (Ready: %d)  |  Junk: %d/%d",
+                    #allEggs,
+                    maxT,
+                    #readyEggs,
+                    #junkList,
+                    tonumber(State.Config.TargetJunkBatch) or 10
+                )
+            end
+            if StatusDot then
+                StatusDot.BackgroundColor3 = State.Running and THEME.Green or THEME.Red
+            end
+            updateEggESPs()
+        end)
+        task.wait(0.45)
+    end
+    clearAllEggESPs()
+end)
+
+-- Activate Default Tabs
+switchSidebar("AUTO HATCH")
+switchSubTab("Main Team")
+
+
