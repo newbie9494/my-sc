@@ -3334,7 +3334,7 @@ do
     -- Row: Placement Mode (Remote | Manual)
     create("TextLabel", {
         Size = UDim2.fromOffset(90, 24),
-        Position = UDim2.fromOffset(12, 40),
+        Position = UDim2.fromOffset(12, 10),
         BackgroundTransparency = 1,
         Font = Enum.Font.GothamBold,
         Text = "Mode Tempat",
@@ -3349,7 +3349,7 @@ do
     for i, mName in ipairs({ "Remote", "Manual" }) do
         local b = create("TextButton", {
             Size = UDim2.fromOffset(74, 24),
-            Position = UDim2.fromOffset(112 + (i - 1) * 80, 40),
+            Position = UDim2.fromOffset(112 + (i - 1) * 80, 10),
             BackgroundColor3 = THEME.BgInput,
             Font = Enum.Font.GothamBold,
             Text = mName,
@@ -3371,7 +3371,7 @@ do
     -- Row: Plot Side (Left | Right | Both)
     create("TextLabel", {
         Size = UDim2.fromOffset(90, 24),
-        Position = UDim2.fromOffset(12, 42),
+        Position = UDim2.fromOffset(12, 45),
         BackgroundTransparency = 1,
         Font = Enum.Font.GothamBold,
         Text = "Plot Side",
@@ -3386,7 +3386,7 @@ do
     for i, sName in ipairs({ "Left", "Right", "Both" }) do
         local b = create("TextButton", {
             Size = UDim2.fromOffset(74, 24),
-            Position = UDim2.fromOffset(112 + (i - 1) * 80, 42),
+            Position = UDim2.fromOffset(112 + (i - 1) * 80, 45),
             BackgroundColor3 = THEME.BgInput,
             Font = Enum.Font.GothamBold,
             Text = sName,
@@ -3408,7 +3408,7 @@ do
     -- Row: Pattern (Diamond | CenterGrid | StraightLine)
     create("TextLabel", {
         Size = UDim2.fromOffset(90, 24),
-        Position = UDim2.fromOffset(12, 74),
+        Position = UDim2.fromOffset(12, 80),
         BackgroundTransparency = 1,
         Font = Enum.Font.GothamBold,
         Text = "Formasi",
@@ -3428,7 +3428,7 @@ do
     for i, pInfo in ipairs(patDefs) do
         local b = create("TextButton", {
             Size = UDim2.fromOffset(74, 24),
-            Position = UDim2.fromOffset(112 + (i - 1) * 80, 74),
+            Position = UDim2.fromOffset(112 + (i - 1) * 80, 80),
             BackgroundColor3 = THEME.BgInput,
             Font = Enum.Font.GothamBold,
             Text = pInfo.Label,
