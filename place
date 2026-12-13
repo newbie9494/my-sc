@@ -1,6 +1,6 @@
 --!nocheck
--- Auto Place Egg + Floating UI
-print("[AUTOEGG] Script dimulai")
+-- Auto Place Egg | Delta Executor Compatible
+print("[DELTA] Script mulai...")
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -10,16 +10,18 @@ local TweenService = game:GetService("TweenService")
 
 local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
-
-print("[AUTOEGG] Player:", LocalPlayer.Name)
+print("[DELTA] Player:", LocalPlayer.Name)
 
 -- ================= UI =================
 local screenGui = Instance.new("ScreenGui")
 screenGui.Name = "AutoPlaceEggUI"
 screenGui.ResetOnSpawn = false
+screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+screenGui.DisplayOrder = 999
 screenGui.Parent = PlayerGui
 
 local floatBtn = Instance.new("TextButton")
+floatBtn.Name = "FloatingBtn"
 floatBtn.Text = "≡"
 floatBtn.Size = UDim2.new(0, 52, 0, 52)
 floatBtn.Position = UDim2.new(0, 20, 0, 20)
@@ -27,6 +29,8 @@ floatBtn.BackgroundColor3 = Color3.fromRGB(0, 150, 255)
 floatBtn.TextColor3 = Color3.new(1,1,1)
 floatBtn.Font = Enum.Font.GothamBold
 floatBtn.TextSize = 26
+floatBtn.Active = true
+floatBtn.ZIndex = 100
 floatBtn.Parent = screenGui
 Instance.new("UICorner", floatBtn).CornerRadius = UDim.new(0,16)
 
@@ -38,6 +42,8 @@ panel.BackgroundColor3 = Color3.fromRGB(25,25,25)
 panel.BorderSizePixel = 0
 panel.Visible = false
 panel.ClipsDescendants = true
+panel.Active = true
+panel.ZIndex = 99
 panel.Parent = screenGui
 Instance.new("UICorner", panel).CornerRadius = UDim.new(0,14)
 local ps = Instance.new("UIStroke")
@@ -54,6 +60,7 @@ title.TextColor3 = Color3.new(1,1,1)
 title.Font = Enum.Font.GothamBold
 title.TextSize = 18
 title.TextXAlignment = Enum.TextXAlignment.Left
+title.ZIndex = 100
 title.Parent = panel
 
 local closeBtn = Instance.new("TextButton")
@@ -64,6 +71,8 @@ closeBtn.BackgroundColor3 = Color3.fromRGB(200,50,50)
 closeBtn.TextColor3 = Color3.new(1,1,1)
 closeBtn.Font = Enum.Font.GothamBold
 closeBtn.TextSize = 18
+closeBtn.Active = true
+closeBtn.ZIndex = 100
 closeBtn.Parent = panel
 Instance.new("UICorner", closeBtn).CornerRadius = UDim.new(0,8)
 
@@ -75,11 +84,13 @@ startBtn.BackgroundColor3 = Color3.fromRGB(0,180,80)
 startBtn.TextColor3 = Color3.new(1,1,1)
 startBtn.Font = Enum.Font.GothamBold
 startBtn.TextSize = 16
+startBtn.Active = true
+startBtn.ZIndex = 100
 startBtn.Parent = panel
 Instance.new("UICorner", startBtn).CornerRadius = UDim.new(0,10)
 
 local statusLabel = Instance.new("TextLabel")
-statusLabel.Text = "Siap. Klik Start."
+statusLabel.Text = "Siap. Klik Start atau tekan P."
 statusLabel.Size = UDim2.new(0,240,0,70)
 statusLabel.Position = UDim2.new(0,20,0,110)
 statusLabel.BackgroundTransparency = 1
@@ -89,6 +100,7 @@ statusLabel.TextSize = 14
 statusLabel.TextWrapped = true
 statusLabel.TextXAlignment = Enum.TextXAlignment.Left
 statusLabel.TextYAlignment = Enum.TextYAlignment.Top
+statusLabel.ZIndex = 100
 statusLabel.Parent = panel
 
 panel.Size = UDim2.new(0,280,0,240)
@@ -102,25 +114,40 @@ local closedSize = UDim2.new(0,280,0,0)
 
 local function setStatus(t)
 	statusLabel.Text = "[Auto Place Egg] "..t
-	print("[AUTOEGG]", t)
+	print("[DELTA]", t)
 end
 
+-- Toggle panel
 local function togglePanel()
 	isOpen = not isOpen
+	print("[DELTA] togglePanel -> isOpen:", isOpen)
 	panel.Visible = true
-	TweenService:Create(panel, TweenInfo.new(0.28, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+	TweenService:Create(panel, TweenInfo.new(0.25, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
 		Size = isOpen and openSize or closedSize
 	}):Play()
 	if not isOpen then
-		task.delay(0.28, function() panel.Visible = false end)
+		task.delay(0.25, function() panel.Visible = false end)
 	end
 end
 
-floatBtn.MouseButton1Click:Connect(togglePanel)
-closeBtn.MouseButton1Click:Connect(function()
+-- Klik tombol floating (Activated + InputBegan cadangan)
+floatBtn.Activated:Connect(function()
+	print("[DELTA] Activated tombol floating")
+	togglePanel()
+end)
+
+floatBtn.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		print("[DELTA] InputBegan tombol floating")
+		togglePanel()
+	end
+end)
+
+closeBtn.Activated:Connect(function()
 	isOpen = false
 	panel.Visible = false
 	panel.Size = closedSize
+	print("[DELTA] Panel ditutup")
 end)
 
 -- ================= LOGIC =================
@@ -128,9 +155,9 @@ local EGG_NAMES = {}
 local ok, data = pcall(function() return require(ReplicatedStorage:WaitForChild("Data",5):WaitForChild("PetEggData",5)) end)
 if ok and type(data)=="table" then
 	for name in pairs(data) do EGG_NAMES[name]=true end
-	print("[AUTOEGG] PetEggData dimuat")
+	print("[DELTA] PetEggData dimuat")
 else
-	warn("[AUTOEGG] Gagal load PetEggData:", tostring(data))
+	warn("[DELTA] Gagal load PetEggData:", tostring(data))
 end
 
 local function isEggTool(tool)
@@ -150,7 +177,7 @@ local function collectEggTools()
 	end
 	scan(LocalPlayer:FindFirstChild("Backpack"))
 	scan(LocalPlayer.Character)
-	print("[AUTOEGG] Egg di inventory:", #tools)
+	print("[DELTA] Egg ditemukan:", #tools)
 	return tools
 end
 
@@ -321,14 +348,14 @@ task.spawn(function()
 			local ok3, err = pcall(tryOnePlacement)
 			if not ok3 then
 				setStatus("Error: "..tostring(err))
-				warn("[AUTOEGG] "..tostring(err))
+				warn("[DELTA] "..tostring(err))
 			end
 		end
 	end
 end)
 
 -- Tombol Start/Stop
-startBtn.MouseButton1Click:Connect(function()
+startBtn.Activated:Connect(function()
 	running = not running
 	if running then
 		startBtn.Text = "⏹ Stop"
@@ -341,7 +368,7 @@ startBtn.MouseButton1Click:Connect(function()
 	end
 end)
 
--- Toggle dengan tombol P
+-- Toggle dengan tombol P (backup jika klik UI tidak bekerja di Delta)
 UserInputService.InputBegan:Connect(function(input, gameProcessed)
 	if gameProcessed then return end
 	if input.KeyCode == Enum.KeyCode.P then
@@ -356,6 +383,7 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
 			startBtn.BackgroundColor3=Color3.fromRGB(0,180,80)
 			setStatus("Dihentikan (P)")
 		end
+		print("[DELTA] Toggle via tombol P: running =", running)
 	end
 end)
 
@@ -381,4 +409,4 @@ UserInputService.InputChanged:Connect(function(input)
 	end
 end)
 
-print("[AUTOEGG] Script selesai dimuat. Tombol ≡ muncul di layar.")
+print("[DELTA] Selesai dimuat. Klik ≡ atau tekan P.")
