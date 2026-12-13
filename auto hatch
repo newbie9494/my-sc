@@ -739,6 +739,25 @@ local function getPlantPartSide(part, spawnPt)
     if side == "Left" or side == "Right" then
         return side
     end
+    -- Fallback: bandingkan posisi X relatif terhadap center Plant_Locations (lebih stabil dari RightVector Spawn_Point)
+    local farm = getFarmRoot()
+    if farm then
+        local important = farm:FindFirstChild("Important")
+        local plantLocs = important and important:FindFirstChild("Plant_Locations")
+        if plantLocs then
+            local allX = {}
+            for _, c in ipairs(plantLocs:GetDescendants()) do
+                if c:IsA("BasePart") and c.Name == "Can_Plant" then
+                    table.insert(allX, c.Position.X)
+                end
+            end
+            if #allX > 0 then
+                table.sort(allX)
+                local midX = (allX[1] + allX[#allX]) / 2
+                return (part.Position.X >= midX) and "Right" or "Left"
+            end
+        end
+    end
     if spawnPt and spawnPt:IsA("BasePart") then
         local dot = (part.Position - spawnPt.Position):Dot(spawnPt.CFrame.RightVector)
         return (dot >= 0) and "Right" or "Left"
@@ -778,17 +797,10 @@ local function getOrderedPlantParts(farm, plotSide)
     end)
 
     local selected = {}
-    local fallback = {}
     for _, entry in ipairs(allParts) do
         if plotSide == "Both" or entry.Side == plotSide then
             table.insert(selected, entry.Part)
-        else
-            table.insert(fallback, entry.Part)
         end
-    end
-    -- Append other side as overflow fallback only after preferred plot slots fill up
-    for _, p in ipairs(fallback) do
-        table.insert(selected, p)
     end
     return selected
 end
@@ -815,7 +827,7 @@ local function snapWorldPosToCanPlant(part, worldX, worldZ, approxY)
     return nil
 end
 
-local function isPointOnOwnedCanPlant(farm, worldPos)
+local function isPointOnOwnedCanPlant(farm, worldPos, expectedPart, expectedSide)
     if not farm or not isFarmOwned(farm) then
         return false, nil
     end
@@ -828,8 +840,19 @@ local function isPointOnOwnedCanPlant(farm, worldPos)
     rayParams.FilterType = Enum.RaycastFilterType.Include
     rayParams.FilterDescendantsInstances = { plantLocs }
     local origin = Vector3.new(worldPos.X, worldPos.Y + 20, worldPos.Z)
-    local result = workspace:Raycast(origin, Vector3.new(0, -40, 0), rayParams)
+    local result = workspace:Raycast(origin, Vector3.new(0, -60, 0), rayParams)
     if result and result.Instance and result.Instance:IsA("BasePart") and result.Instance.Name == "Can_Plant" then
+        -- Validasi bagian Can_Plant yang sama (jika expectedPart disediakan)
+        if expectedPart and result.Instance ~= expectedPart then
+            return false, nil
+        end
+        -- Validasi sisi plot (jika expectedSide disediakan)
+        if expectedSide then
+            local partSide = getPlantPartSide(result.Instance, farm:FindFirstChild("Spawn_Point"))
+            if partSide ~= expectedSide then
+                return false, nil
+            end
+        end
         return true, makeCanPlantHitCFrame(result.Position)
     end
     return false, nil
@@ -1036,9 +1059,18 @@ local function isSpotOccupied(worldPos, existingEggs, plannedPositions, failedPo
                 local folder = important:FindFirstChild(folderName)
                 if folder then
                     for _, obj in ipairs(folder:GetChildren()) do
-                        local okPos, objPos = pcall(function() return obj:GetPivot().Position end)
-                        if okPos and (Vector2.new(objPos.X, objPos.Z) - p2).Magnitude < 3.4 then
-                            return true
+                        if obj:IsA("BasePart") then
+                            local okPos, objPos = pcall(function() return obj:GetPivot().Position end)
+                            if okPos then
+                                -- Gunakan ukuran tabrakan objek sebenarnya + margin, bukan jarak pusat tetap 3.4
+                                local objHalfX = obj.Size.X / 2 + 1.2
+                                local objHalfZ = obj.Size.Z / 2 + 1.2
+                                local dx = math.abs(objPos.X - worldPos.X)
+                                local dz = math.abs(objPos.Z - worldPos.Z)
+                                if dx < objHalfX and dz < objHalfZ then
+                                    return true
+                                end
+                            end
                         end
                     end
                 end
@@ -1061,7 +1093,7 @@ local function isSpotOccupied(worldPos, existingEggs, plannedPositions, failedPo
     return false
 end
 
-local function selectBatchPlacementCFrames(neededCount, existingEggs, failedPositions, farm)
+local function selectBatchPlacementCFrames(neededCount, existingEggs, failedPositions, farm, rejectedOut)
     farm = farm or getFarmRoot()
     if not farm then return {} end
 
@@ -1086,22 +1118,17 @@ local function selectBatchPlacementCFrames(neededCount, existingEggs, failedPosi
     local chosen = {}
     local plannedPositions = {}
 
-    -- Pass 1: clean slots free of eggs, planned, failed, AND free of plants/objects
+    -- Pass 1 (and only pass): clean slots free of eggs, planned, failed, AND free of plants/objects.
+    -- Pass 2 removed: never force placement into obstructed/invalid slots.
     for _, cf in ipairs(slots) do
         if #chosen >= neededCount then break end
         if not isSpotOccupied(cf.Position, existingEggs, plannedPositions, failedPositions, true, farm) then
             table.insert(chosen, cf)
             table.insert(plannedPositions, cf.Position)
-        end
-    end
-
-    -- Pass 2: if still short, allow slots free of eggs & failed spots
-    if #chosen < neededCount then
-        for _, cf in ipairs(slots) do
-            if #chosen >= neededCount then break end
-            if not isSpotOccupied(cf.Position, existingEggs, plannedPositions, failedPositions, false, farm) then
-                table.insert(chosen, cf)
-                table.insert(plannedPositions, cf.Position)
+        else
+            -- Catat slot yang ditolak untuk diagnostik
+            if rejectedOut then
+                table.insert(rejectedOut, cf.Position)
             end
         end
     end
@@ -1711,8 +1738,17 @@ local function placeEggsStep(forceManual)
 
     local placeDelay = tonumber(State.Config.EggLayout.PlaceDelay) or 0.06
     local failedPositions = {}
+    local rejectedOut = {} -- slot yang ditolak validasi lokasi
     local pass = 0
     local maxPasses = 4
+
+    -- Laporan mode penempatan saat dimulai
+    local layoutStart = State.Config.EggLayout
+    if layoutStart.PlacementMode == "Manual" then
+        setStatus(string.format("Auto Hatch dimulai | Mode: Manual | Spot tersimpan: %d", #layoutStart.ManualSpawnPoints))
+    else
+        setStatus("Auto Hatch dimulai | Mode: Remote (grid otomatis Can_Plant)")
+    end
 
     while canContinue() and pass < maxPasses do
         pass += 1
@@ -1726,10 +1762,34 @@ local function placeEggsStep(forceManual)
             break
         end
 
-        local batchCFs = selectBatchPlacementCFrames(needed, currentEggs, failedPositions, farm)
+        -- Diagnostik mode penempatan
+        local layout = State.Config.EggLayout
+        if layout.PlacementMode == "Manual" then
+            local validCount = 0
+            for _, sp in ipairs(layout.ManualSpawnPoints) do
+                local pos = Vector3.new(sp.X, sp.Y, sp.Z)
+                local ok, _ = isPointOnOwnedCanPlant(farm, pos)
+                if ok then validCount += 1 end
+            end
+            setStatus(string.format("Mode Manual | Spot tersimpan: %d | Valid di Can_Plant: %d", #layout.ManualSpawnPoints, validCount))
+            if validCount == 0 then
+                setStatus("Mode Manual aktif namun tidak ada spot yang valid di Can_Plant! Tandai ulang spot.")
+                break
+            end
+        end
+
+        local batchCFs = selectBatchPlacementCFrames(needed, currentEggs, failedPositions, farm, rejectedOut)
         if #batchCFs == 0 then
-            setStatus("Semua slot Can_Plant penuh/terhalang!")
+            if #rejectedOut > 0 then
+                setStatus(string.format("Semua %d slot ditolak validasi lokasi (terhalang/salah sisi).", #rejectedOut))
+                warn(string.format("[R-HUB] Slot ditolak: %s", table.concat(rejectedOut, ", ")))
+            else
+                setStatus("Semua slot Can_Plant penuh/terhalang!")
+            end
             break
+        end
+        if #rejectedOut > 0 then
+            setStatus(string.format("%d slot ditolak validasi lokasi, melanjutkan dengan %d slot valid.", #rejectedOut, #batchCFs))
         end
 
         local farmNumObj = farm:FindFirstChild("Important")
@@ -1798,6 +1858,9 @@ local function placeEggsStep(forceManual)
                 end
                 if not spawnedNearby then
                     table.insert(failedPositions, shot.Pos)
+                    -- Diagnostik kegagalan placement dari server
+                    setStatus(string.format("Server menolak penempatan di (%.1f, %.1f, %.1f)", shot.Pos.X, shot.Pos.Y, shot.Pos.Z))
+                    warn(string.format("[R-HUB] Server rejected placement at (%.1f, %.1f, %.1f)", shot.Pos.X, shot.Pos.Y, shot.Pos.Z))
                 end
             end
         end
