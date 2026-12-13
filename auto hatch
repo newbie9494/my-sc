@@ -733,13 +733,19 @@ local function getGamePingMs()
     return ping
 end
 
--- AutoPlaceEggs ==============================================================
--- Mengambil egg dari inventory (memegang tool egg), lalu menempatkannya di
--- garden mengikuti susunan letak model "contoh egg" yang sudah ditentukan.
--- Toggle: tekan tombol P untuk mengaktifkan/mematikan sistem.
+-- AutoPlaceEggs (wrapped in pcall so errors don't block UI loading)
+local function _initAutoPlaceEggs()
+local ok, err = pcall(function()
+	-- Mengambil egg dari inventory (memegang tool egg), lalu menempatkannya di
+	-- garden mengikuti susunan letak model "contoh egg" yang sudah ditentukan.
+	-- Toggle: tekan tombol P untuk mengaktifkan/mematikan sistem.
 
-local VirtualInputManager = game:GetService("VirtualInputManager")
-local GetFarmAsync = require(ReplicatedStorage:WaitForChild("Modules"):WaitForChild("GetFarmAsync"))
+	local okVIM, VirtualInputManager = pcall(function()
+	return game:GetService("VirtualInputManager")
+end)
+if not okVIM then
+	VirtualInputManager = nil
+end
 
 -- Daftar nama egg yang valid (untuk mengenali tool egg di inventory)
 local EGG_NAMES = {}
@@ -943,7 +949,7 @@ end
 
 -- ============================ MAIN PLACEMENT ===============================
 local function tryOnePlacement()
-	local farm = GetFarmAsync(LocalPlayer)
+	local farm = GetFarm(LocalPlayer)
 	if not farm then
 		setAutoPlaceStatus("Farm belum ditemukan, menunggu...")
 		return
@@ -1036,6 +1042,11 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
 		end
 	end
 end)
+	if not ok then
+		warn("[R-HUB] AutoPlaceEggs gagal dimuat: " .. tostring(err))
+	end
+end
+_initAutoPlaceEggs()
 
 local function waitEggsRemoved(eggList, timeoutSec)
     local deadline = os.clock() + (timeoutSec or 6)
