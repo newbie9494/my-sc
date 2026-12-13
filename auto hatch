@@ -806,9 +806,19 @@ local function getOrderedPlantParts(farm, plotSide)
 end
 
 -- Raycast strictly onto the exact owned Can_Plant part (matching game PlacementRaycast)
-local function makeCanPlantHitCFrame(pos)
-    -- Downward LookVector (0, -1, 0) ensures any server raycast along Hit.LookVector hits Can_Plant
-    return CFrame.lookAt(pos, pos + Vector3.new(0, -1, 0), Vector3.new(0, 0, -1))
+local function makeCanPlantHitCFrame(pos, hitNormal)
+    -- Posisi tepat di surface Can_Plant, dengan UpVector mengikuti normal surface
+    -- agar telur melepat di atas part, tidak jatuh kebawah atau mengambang ke atas
+    local up = (hitNormal and hitNormal.Unit) or Vector3.new(0, 1, 0)
+    -- Forward vector ke depan (horizontal), tegak lurus dengan up
+    local forward = Vector3.new(0, 0, -1)
+    -- Jika surface miring, project forward ke bidang yang tegak lurus dengan up
+    if math.abs(up:Dot(forward)) > 0.1 then
+        forward = (forward - forward:Dot(up) * up).Unit
+    end
+    local right = up:Cross(forward).Unit
+    local correctedUp = forward:Cross(right).Unit
+    return CFrame.fromMatrix(pos, right, correctedUp, -forward)
 end
 
 local function snapWorldPosToCanPlant(part, worldX, worldZ, approxY)
@@ -822,19 +832,19 @@ local function snapWorldPosToCanPlant(part, worldX, worldZ, approxY)
     local origin = Vector3.new(worldX, topRefY, worldZ)
     local result = workspace:Raycast(origin, Vector3.new(0, -(part.Size.Y + 40), 0), rayParams)
     if result and result.Instance == part and result.Instance.Name == "Can_Plant" then
-        return makeCanPlantHitCFrame(result.Position)
+        return makeCanPlantHitCFrame(result.Position, result.Normal)
     end
     return nil
 end
 
 local function isPointOnOwnedCanPlant(farm, worldPos, expectedPart, expectedSide)
     if not farm or not isFarmOwned(farm) then
-        return false, nil
+        return false, nil, nil, nil
     end
     local important = farm:FindFirstChild("Important")
     local plantLocs = important and important:FindFirstChild("Plant_Locations")
     if not plantLocs then
-        return false, nil
+        return false, nil, nil, nil
     end
     local rayParams = RaycastParams.new()
     rayParams.FilterType = Enum.RaycastFilterType.Include
@@ -844,18 +854,19 @@ local function isPointOnOwnedCanPlant(farm, worldPos, expectedPart, expectedSide
     if result and result.Instance and result.Instance:IsA("BasePart") and result.Instance.Name == "Can_Plant" then
         -- Validasi bagian Can_Plant yang sama (jika expectedPart disediakan)
         if expectedPart and result.Instance ~= expectedPart then
-            return false, nil
+            return false, nil, nil, nil
         end
         -- Validasi sisi plot (jika expectedSide disediakan)
         if expectedSide then
             local partSide = getPlantPartSide(result.Instance, farm:FindFirstChild("Spawn_Point"))
             if partSide ~= expectedSide then
-                return false, nil
+                return false, nil, nil, nil
             end
         end
-        return true, makeCanPlantHitCFrame(result.Position)
+        local partSide = getPlantPartSide(result.Instance, farm:FindFirstChild("Spawn_Point"))
+        return true, makeCanPlantHitCFrame(result.Position, result.Normal), result.Instance, partSide
     end
-    return false, nil
+    return false, nil, nil, nil
 end
 
 local function buildConfiguredEggSlots(farm, desiredTotal)
@@ -872,18 +883,19 @@ local function buildConfiguredEggSlots(farm, desiredTotal)
     local offsetZ = tonumber(layout.OffsetZ) or 0
     local pattern = layout.Pattern or "Diamond"
 
-    local function pushLocalPoint(part, lx, lz, halfX, halfZ)
+    local function pushLocalPoint(part, partSide, lx, lz, halfX, halfZ)
         if math.abs(lx) > halfX + 0.05 or math.abs(lz) > halfZ + 0.05 then
             return
         end
         local worldPos = (part.CFrame * CFrame.new(lx, 0, lz)).Position
         local snappedCF = snapWorldPosToCanPlant(part, worldPos.X, worldPos.Z, worldPos.Y)
         if snappedCF then
-            table.insert(slots, snappedCF)
+            table.insert(slots, { cf = snappedCF, part = part, side = partSide })
         end
     end
 
     for _, part in ipairs(parts) do
+        local partSide = getPlantPartSide(part, farm:FindFirstChild("Spawn_Point"))
         local halfX = math.max(0, part.Size.X * 0.5 - MARGIN)
         local halfZ = math.max(0, part.Size.Z * 0.5 - MARGIN)
 
@@ -930,7 +942,7 @@ local function buildConfiguredEggSlots(farm, desiredTotal)
                 candidates = buildDiamondCandidates(0, 0)
             end
             for _, pt in ipairs(candidates) do
-                pushLocalPoint(part, pt.lx, pt.lz, halfX, halfZ)
+                pushLocalPoint(part, partSide, pt.lx, pt.lz, halfX, halfZ)
             end
 
         elseif pattern == "CenterGrid" then
@@ -949,7 +961,7 @@ local function buildConfiguredEggSlots(farm, desiredTotal)
                     local startX = offsetX - ((rowCount - 1) * STEP * 0.5)
                     for c = 0, rowCount - 1 do
                         local lx = startX + c * STEP
-                        pushLocalPoint(part, lx, lz, halfX, halfZ)
+                        pushLocalPoint(part, partSide, lx, lz, halfX, halfZ)
                     end
                 end
             end
@@ -958,7 +970,7 @@ local function buildConfiguredEggSlots(farm, desiredTotal)
             while lx <= halfX + 0.05 do
                 local lz = -halfZ
                 while lz <= halfZ + 0.05 do
-                    pushLocalPoint(part, lx, lz, halfX, halfZ)
+                    pushLocalPoint(part, partSide, lx, lz, halfX, halfZ)
                     lz += STEP
                 end
                 lx += STEP
@@ -974,7 +986,7 @@ local function buildConfiguredEggSlots(farm, desiredTotal)
                     if math.abs(tryX) <= halfX + 0.05 then
                         local lz = math.clamp(offsetZ - halfZ * 0.6, -halfZ, halfZ)
                         while lz <= halfZ + 0.05 do
-                            pushLocalPoint(part, tryX, lz, halfX, halfZ)
+                            pushLocalPoint(part, partSide, tryX, lz, halfX, halfZ)
                             lz += STEP
                         end
                     end
@@ -1104,9 +1116,9 @@ local function selectBatchPlacementCFrames(neededCount, existingEggs, failedPosi
     if layout.PlacementMode == "Manual" and #layout.ManualSpawnPoints > 0 then
         for _, sp in ipairs(layout.ManualSpawnPoints) do
             local pos = Vector3.new(sp.X, sp.Y, sp.Z)
-            local validOnPlant, verifiedCF = isPointOnOwnedCanPlant(farm, pos)
+            local validOnPlant, verifiedCF, hitPart, hitSide = isPointOnOwnedCanPlant(farm, pos)
             if validOnPlant and verifiedCF then
-                table.insert(slots, verifiedCF)
+                table.insert(slots, { cf = verifiedCF, part = hitPart, side = hitSide })
             end
         end
         if #slots == 0 then return {} end
@@ -1120,10 +1132,11 @@ local function selectBatchPlacementCFrames(neededCount, existingEggs, failedPosi
 
     -- Pass 1 (and only pass): clean slots free of eggs, planned, failed, AND free of plants/objects.
     -- Pass 2 removed: never force placement into obstructed/invalid slots.
-    for _, cf in ipairs(slots) do
+    for _, slot in ipairs(slots) do
         if #chosen >= neededCount then break end
+        local cf = slot.cf
         if not isSpotOccupied(cf.Position, existingEggs, plannedPositions, failedPositions, true, farm) then
-            table.insert(chosen, cf)
+            table.insert(chosen, slot)
             table.insert(plannedPositions, cf.Position)
         else
             -- Catat slot yang ditolak untuk diagnostik
@@ -1799,11 +1812,15 @@ local function placeEggsStep(forceManual)
         setStatus(string.format("Memasang %s di %s (%d/%d | Percobaan %d)...", State.Config.SelectedEgg, farmLabel, #currentEggs, maxTarget, pass))
 
         local sentShots = {}
-        for _, placeCF in ipairs(batchCFs) do
+        for _, slot in ipairs(batchCFs) do
             if not canContinue() then break end
 
-            -- Re-verify target spot still lands strictly on owned Can_Plant
-            local validOnPlant, verifiedCF = isPointOnOwnedCanPlant(farm, placeCF.Position)
+            local placeCF = slot.cf
+            local expectedPart = slot.part
+            local expectedSide = slot.side
+
+            -- Re-verify target spot still lands strictly on owned Can_Plant (same part + same side)
+            local validOnPlant, verifiedCF = isPointOnOwnedCanPlant(farm, placeCF.Position, expectedPart, expectedSide)
             if validOnPlant and verifiedCF then
                 local activeTool = ensureEggToolEquipped(char, humanoid, State.Config.SelectedEgg)
                 if not activeTool then
@@ -1814,10 +1831,39 @@ local function placeEggsStep(forceManual)
                 RunService.Heartbeat:Wait()
                 activationRE:FireServer(false, verifiedCF)
 
+                -- Verifikasi pasti: telur harus muncul di atas surface Can_Plant target
+                local eggSpawnedOnTarget = false
+                local verifyDeadline = os.clock() + 1.5
+                while os.clock() < verifyDeadline do
+                    local curEggs = getMyPlacedEggs(farm)
+                    for _, egg in ipairs(curEggs) do
+                        local okPos, ep = pcall(function() return egg:GetPivot().Position end)
+                        if okPos then
+                            local d2 = Vector2.new(ep.X, ep.Z) - Vector2.new(verifiedCF.Position.X, verifiedCF.Position.Z)
+                            local dY = math.abs(ep.Y - verifiedCF.Position.Y)
+                            if d2.Magnitude < 3.0 and dY < 2.0 then
+                                eggSpawnedOnTarget = true
+                                break
+                            end
+                        end
+                    end
+                    if eggSpawnedOnTarget then break end
+                    task.wait(0.1)
+                end
+
                 -- Detect immediately if a newly hatched pet or other tool stole the player's hand mid-shot
                 local postTool = char:FindFirstChildOfClass("Tool")
                 local handStolen = (postTool ~= activeTool)
-                table.insert(sentShots, { Pos = verifiedCF.Position, HandStolen = handStolen })
+                table.insert(sentShots, {
+                    Pos = verifiedCF.Position,
+                    HandStolen = handStolen,
+                    SpawnedOnTarget = eggSpawnedOnTarget
+                })
+
+                if not eggSpawnedOnTarget then
+                    setStatus(string.format("Telur tidak muncul di target (%.1f, %.1f, %.1f)", verifiedCF.Position.X, verifiedCF.Position.Y, verifiedCF.Position.Z))
+                    warn(string.format("[R-HUB] Egg did not spawn on Can_Plant target at (%.1f, %.1f, %.1f)", verifiedCF.Position.X, verifiedCF.Position.Y, verifiedCF.Position.Z))
+                end
 
                 if placeDelay > 0 then
                     task.wait(placeDelay)
@@ -1846,21 +1892,30 @@ local function placeEggsStep(forceManual)
         for _, shot in ipairs(sentShots) do
             if shot.HandStolen then
                 anyHandStolen = true
+            elseif not shot.SpawnedOnTarget then
+                -- Telur sudah diverifikasi tidak muncul di target saat placement, blacklist
+                table.insert(failedPositions, shot.Pos)
+                setStatus(string.format("Telur tidak melepat di Can_Plant target (%.1f, %.1f, %.1f)", shot.Pos.X, shot.Pos.Y, shot.Pos.Z))
+                warn(string.format("[R-HUB] Egg did not land on Can_Plant at (%.1f, %.1f, %.1f)", shot.Pos.X, shot.Pos.Y, shot.Pos.Z))
             else
+                -- Sudah diverifikasi spawn di target, tidak perlu blacklist
                 local spawnedNearby = false
                 local s2 = Vector2.new(shot.Pos.X, shot.Pos.Z)
                 for _, egg in ipairs(afterEggs) do
                     local okPos, ep = pcall(function() return egg:GetPivot().Position end)
-                    if okPos and (Vector2.new(ep.X, ep.Z) - s2).Magnitude < 3.0 then
-                        spawnedNearby = true
-                        break
+                    if okPos then
+                        local d2 = (Vector2.new(ep.X, ep.Z) - s2).Magnitude
+                        local dY = math.abs(ep.Y - shot.Pos.Y)
+                        if d2 < 3.0 and dY < 2.0 then
+                            spawnedNearby = true
+                            break
+                        end
                     end
                 end
                 if not spawnedNearby then
                     table.insert(failedPositions, shot.Pos)
-                    -- Diagnostik kegagalan placement dari server
-                    setStatus(string.format("Server menolak penempatan di (%.1f, %.1f, %.1f)", shot.Pos.X, shot.Pos.Y, shot.Pos.Z))
-                    warn(string.format("[R-HUB] Server rejected placement at (%.1f, %.1f, %.1f)", shot.Pos.X, shot.Pos.Y, shot.Pos.Z))
+                    setStatus(string.format("Telur hilang dari target setelah spawn (%.1f, %.1f, %.1f)", shot.Pos.X, shot.Pos.Y, shot.Pos.Z))
+                    warn(string.format("[R-HUB] Egg disappeared from Can_Plant target at (%.1f, %.1f, %.1f)", shot.Pos.X, shot.Pos.Y, shot.Pos.Z))
                 end
             end
         end
