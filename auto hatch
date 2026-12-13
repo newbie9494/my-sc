@@ -144,15 +144,16 @@ local State = {
         AutoFavoriteUnlisted = true,
         CheckInterval = 1.0,
         BrontoHoldSeconds = 0.4,
-        -- Configurable egg placement layout (fast from afar, no walking needed)
+        -- Configurable egg placement layout (matches 13-egg 1-3-5-3-1 Diamond layout from Studio)
         EggLayout = {
             PlotSide = "Left", -- "Left" | "Right" | "Both"
-            Pattern = "Diamond", -- "Diamond" (1-3-5-3-1 like photo) | "CenterGrid" | "StraightLine"
+            Pattern = "Diamond", -- "Diamond" (1-3-5-3-1) | "CenterGrid" | "StraightLine"
             PerRow = 5,
-            Spacing = 5.0, -- studs center-to-center (4x4 PetEgg hitbox + 1 stud gap)
+            Spacing = 4.0, -- 4.0 studs center-to-center (exact 4x4 PetEgg grid from Studio)
             OffsetX = 0,
-            OffsetZ = 0,
+            OffsetZ = 2.0, -- exact local Z center on Can_Plant matching Studio contoh egg
             PlaceDelay = 0.03, -- seconds between placement calls
+            LayoutPresetVersion = 2,
         },
         -- MISC Features
         AutoRejoin = false,
@@ -221,7 +222,16 @@ local function loadConfig()
                 if type(decoded.Config) == "table" then
                     for k, v in pairs(decoded.Config) do
                         if k == "EggLayout" and type(v) == "table" then
+                            local oldPresetVer = tonumber(v.LayoutPresetVersion) or 1
                             mergeTableDefaults(State.Config.EggLayout, v)
+                            if oldPresetVer < 2 then
+                                State.Config.EggLayout.PlotSide = "Left"
+                                State.Config.EggLayout.Pattern = "Diamond"
+                                State.Config.EggLayout.Spacing = 4.0
+                                State.Config.EggLayout.OffsetX = 0
+                                State.Config.EggLayout.OffsetZ = 2.0
+                                State.Config.EggLayout.LayoutPresetVersion = 2
+                            end
                         elseif State.Config[k] ~= nil then
                             State.Config[k] = v
                         end
@@ -450,16 +460,21 @@ local function findEggTool(eggName)
     return nil
 end
 
-local function getMyPlacedEggs()
+local function getMyPlacedEggs(ownedFarm)
     local all, ready, growing = {}, {}, {}
     for _, eggModel in ipairs(CollectionService:GetTagged("PetEggServer")) do
-        if eggModel:IsDescendantOf(workspace) and eggModel:GetAttribute("OWNER") == LocalPlayer.Name then
-            table.insert(all, eggModel)
-            local timeLeft = eggModel:GetAttribute("TimeToHatch")
-            if type(timeLeft) == "number" and timeLeft <= 0 then
-                table.insert(ready, eggModel)
-            else
-                table.insert(growing, eggModel)
+        if eggModel:IsDescendantOf(workspace) then
+            local ownerAttr = eggModel:GetAttribute("OWNER")
+            local isMine = (ownerAttr == LocalPlayer.Name)
+                or (ownerAttr == nil and ownedFarm and eggModel:IsDescendantOf(ownedFarm))
+            if isMine then
+                table.insert(all, eggModel)
+                local timeLeft = eggModel:GetAttribute("TimeToHatch")
+                if type(timeLeft) == "number" and timeLeft <= 0 then
+                    table.insert(ready, eggModel)
+                else
+                    table.insert(growing, eggModel)
+                end
             end
         end
     end
@@ -594,13 +609,27 @@ local function getMaxEggsLimit()
     return State.Config.MaxEggs
 end
 
--- Verifikasi bahwa garden benar-benar milik LocalPlayer
--- berdasarkan Important > Data > Owner (ValueObject username atau Attribute "Owner")
--- Forward declaration: getFarmRoot() uses setStatus before its implementation below.
-local setStatus
+--// UI References declared early so all helpers (including getFarmRoot & rejoinServer) share the same local setStatus
+local StatusLabel
+local TeamCountBadges = {}
+local JunkCountLabel
+local StartBtn, StopBtn, StartStroke, StopStroke
+local StatusDot
 
+local function setStatus(msg)
+    State.Status = msg
+    if StatusLabel then
+        StatusLabel.Text = "STATUS: " .. msg
+    end
+end
+
+-- Verifikasi bahwa farm benar-benar milik LocalPlayer (semua 4 farm di workspace.Farm bernama "Farm")
+-- berdasarkan Important > Data > Owner (StringValue username) dan bukan CommunityGarden
 local function isFarmOwned(farm)
     if not farm or not farm:IsDescendantOf(workspace) then
+        return false
+    end
+    if farm:GetAttribute("CommunityGarden") == true then
         return false
     end
     local imp = farm:FindFirstChild("Important")
@@ -611,7 +640,9 @@ local function isFarmOwned(farm)
     local ownerVal = dataFolder:FindFirstChild("Owner")
     if ownerVal then
         local v = ownerVal.Value
-        if type(v) == "string" and v ~= "" then
+        if typeof(v) == "Instance" and v:IsA("Player") then
+            return v == LocalPlayer
+        elseif type(v) == "string" and v ~= "" then
             return v == LocalPlayer.Name
         end
     end
@@ -624,42 +655,24 @@ local function isFarmOwned(farm)
 end
 
 local function getFarmRoot()
-    local function logFarm(farm, src)
-        if not farm then return end
-        local imp = farm:FindFirstChild("Important")
-        local data = imp and imp:FindFirstChild("Data")
-        local ownerVal = data and data:FindFirstChild("Owner")
-        local farmNum = data and data:FindFirstChild("Farm_Number")
-        setStatus(string.format(
-            "Farm terdeteksi (%s): %s | Owner: %s | No: %s",
-            src or "?",
-            farm.Name or "?",
-            ownerVal and ownerVal.Value or "?",
-            farmNum and farmNum.Value or "?"
-        ))
-    end
-
-    -- Prioritas 1: Gunakan modul GetFarm resmi game (akurat menurut sistem ownership Owner.Value)
+    -- Prioritas 1: Gunakan modul GetFarm resmi game (mengecek Data.Owner.Value == player.Name)
     local ok, farm = pcall(function()
         return GetFarm(LocalPlayer)
     end)
-    if ok and farm and farm:IsDescendantOf(workspace) and isFarmOwned(farm) then
-        logFarm(farm, "GetFarm")
+    if ok and farm and isFarmOwned(farm) then
         return farm
     end
 
-    -- Prioritas 2: Scan manual workspace.Farm sebagai fallback
+    -- Prioritas 2: Scan langsung semua model "Farm" di workspace.Farm jika cache GetFarm belum siap/stale
     local farmsFolder = workspace:FindFirstChild("Farm")
     if farmsFolder then
         for _, child in ipairs(farmsFolder:GetChildren()) do
-            if not child:GetAttribute("CommunityGarden") and isFarmOwned(child) then
-                logFarm(child, "ManualScan")
+            if isFarmOwned(child) then
                 return child
             end
         end
     end
 
-    setStatus("Farm milikmu tidak ditemukan (Owner belum cocok atau kosong?)")
     return nil
 end
 
@@ -714,24 +727,48 @@ local function getGamePingMs()
 end
 
 --// Configurable Egg Placement Grid (Fast Remote Placement From Afar + Diamond / Center Grid / Straight Line)
+local function getPlantPartSide(part, spawnPt)
+    local side = part:GetAttribute("Side")
+    if side == "Left" or side == "Right" then
+        return side
+    end
+    if spawnPt and spawnPt:IsA("BasePart") then
+        local dot = (part.Position - spawnPt.Position):Dot(spawnPt.CFrame.RightVector)
+        return (dot >= 0) and "Right" or "Left"
+    end
+    return "Unknown"
+end
+
 local function getOrderedPlantParts(farm, plotSide)
     local allParts = {}
-    if not farm then return allParts end
+    if not farm or not isFarmOwned(farm) then return allParts end
     local important = farm:FindFirstChild("Important")
     local plantLocs = important and important:FindFirstChild("Plant_Locations")
     if not plantLocs then return allParts end
 
     local spawnPt = farm:FindFirstChild("Spawn_Point")
-    for _, child in ipairs(plantLocs:GetChildren()) do
+    for _, child in ipairs(plantLocs:GetDescendants()) do
         if child:IsA("BasePart") and child.Name == "Can_Plant" then
-            local side = child:GetAttribute("Side")
-            if not side and spawnPt and spawnPt:IsA("BasePart") then
-                local dot = (child.Position - spawnPt.Position):Dot(spawnPt.CFrame.RightVector)
-                side = (dot >= 0) and "Right" or "Left"
-            end
-            table.insert(allParts, { Part = child, Side = side or "Unknown" })
+            local dist = (spawnPt and spawnPt:IsA("BasePart"))
+                and (child.Position - spawnPt.Position).Magnitude
+                or (child.Position.X * child.Position.X + child.Position.Z * child.Position.Z)
+            table.insert(allParts, {
+                Part = child,
+                Side = getPlantPartSide(child, spawnPt),
+                Dist = dist,
+            })
         end
     end
+
+    table.sort(allParts, function(a, b)
+        if math.abs(a.Dist - b.Dist) > 0.05 then
+            return a.Dist < b.Dist
+        end
+        if math.abs(a.Part.Position.X - b.Part.Position.X) > 0.05 then
+            return a.Part.Position.X < b.Part.Position.X
+        end
+        return a.Part.Position.Z < b.Part.Position.Z
+    end)
 
     local selected = {}
     local fallback = {}
@@ -749,17 +786,41 @@ local function getOrderedPlantParts(farm, plotSide)
     return selected
 end
 
--- Raycast strictly onto the exact owned Can_Plant part so eggs never land outside valid soil
-local function snapWorldPosToCanPlant(part, worldX, worldZ)
+-- Raycast strictly onto the exact owned Can_Plant part (matching game PlacementRaycast)
+local function snapWorldPosToCanPlant(part, worldX, worldZ, approxY)
+    if not part or not part:IsDescendantOf(workspace) or part.Name ~= "Can_Plant" then
+        return nil
+    end
     local rayParams = RaycastParams.new()
     rayParams.FilterType = Enum.RaycastFilterType.Include
     rayParams.FilterDescendantsInstances = { part }
-    local origin = Vector3.new(worldX, part.Position.Y + 8, worldZ)
-    local result = workspace:Raycast(origin, Vector3.new(0, -16, 0), rayParams)
-    if result and result.Instance == part then
+    local topRefY = math.max(part.Position.Y, approxY or part.Position.Y) + (part.Size.Y * 0.5) + 20
+    local origin = Vector3.new(worldX, topRefY, worldZ)
+    local result = workspace:Raycast(origin, Vector3.new(0, -(part.Size.Y + 40), 0), rayParams)
+    if result and result.Instance == part and result.Instance.Name == "Can_Plant" then
         return CFrame.new(result.Position)
     end
     return nil
+end
+
+local function isPointOnOwnedCanPlant(farm, worldPos)
+    if not farm or not isFarmOwned(farm) then
+        return false, nil
+    end
+    local important = farm:FindFirstChild("Important")
+    local plantLocs = important and important:FindFirstChild("Plant_Locations")
+    if not plantLocs then
+        return false, nil
+    end
+    local rayParams = RaycastParams.new()
+    rayParams.FilterType = Enum.RaycastFilterType.Include
+    rayParams.FilterDescendantsInstances = { plantLocs }
+    local origin = Vector3.new(worldPos.X, worldPos.Y + 20, worldPos.Z)
+    local result = workspace:Raycast(origin, Vector3.new(0, -40, 0), rayParams)
+    if result and result.Instance and result.Instance:IsA("BasePart") and result.Instance.Name == "Can_Plant" then
+        return true, CFrame.new(result.Position)
+    end
+    return false, nil
 end
 
 local function buildConfiguredEggSlots(farm, desiredTotal)
@@ -781,48 +842,58 @@ local function buildConfiguredEggSlots(farm, desiredTotal)
             return
         end
         local worldPos = (part.CFrame * CFrame.new(lx, 0, lz)).Position
-        local snappedCF = snapWorldPosToCanPlant(part, worldPos.X, worldPos.Z)
+        local snappedCF = snapWorldPosToCanPlant(part, worldPos.X, worldPos.Z, worldPos.Y)
         if snappedCF then
             table.insert(slots, snappedCF)
         end
     end
 
     for _, part in ipairs(parts) do
-        local halfX = math.max(1, part.Size.X * 0.5 - MARGIN)
-        local halfZ = math.max(1, part.Size.Z * 0.5 - MARGIN)
+        local halfX = math.max(0, part.Size.X * 0.5 - MARGIN)
+        local halfZ = math.max(0, part.Size.Z * 0.5 - MARGIN)
 
         if pattern == "Diamond" then
-            local maxCol = math.floor(halfX / STEP)
-            local maxRow = math.floor(halfZ / STEP)
-            local candidates = {}
-            for row = -maxRow, maxRow do
-                for col = -maxCol, maxCol do
-                    local lx = offsetX + col * STEP
-                    local lz = offsetZ + row * STEP
-                    if math.abs(lx) <= halfX + 0.05 and math.abs(lz) <= halfZ + 0.05 then
-                        table.insert(candidates, {
-                            lx = lx,
-                            lz = lz,
-                            col = col,
-                            row = row,
-                            manhattan = math.abs(col) + math.abs(row),
-                            distSq = col * col + row * row,
-                        })
+            local function buildDiamondCandidates(oX, oZ)
+                local minCol = math.ceil((-halfX - oX - 0.05) / STEP)
+                local maxCol = math.floor((halfX - oX + 0.05) / STEP)
+                local minRow = math.ceil((-halfZ - oZ - 0.05) / STEP)
+                local maxRow = math.floor((halfZ - oZ + 0.05) / STEP)
+                local list = {}
+                for row = minRow, maxRow do
+                    for col = minCol, maxCol do
+                        local lx = oX + col * STEP
+                        local lz = oZ + row * STEP
+                        if math.abs(lx) <= halfX + 0.05 and math.abs(lz) <= halfZ + 0.05 then
+                            table.insert(list, {
+                                lx = lx,
+                                lz = lz,
+                                col = col,
+                                row = row,
+                                manhattan = math.abs(col) + math.abs(row),
+                                distSq = col * col + row * row,
+                            })
+                        end
                     end
                 end
+                table.sort(list, function(a, b)
+                    if a.manhattan ~= b.manhattan then
+                        return a.manhattan < b.manhattan
+                    end
+                    if a.distSq ~= b.distSq then
+                        return a.distSq < b.distSq
+                    end
+                    if a.row ~= b.row then
+                        return a.row < b.row
+                    end
+                    return a.col < b.col
+                end)
+                return list
             end
-            table.sort(candidates, function(a, b)
-                if a.manhattan ~= b.manhattan then
-                    return a.manhattan < b.manhattan
-                end
-                if a.distSq ~= b.distSq then
-                    return a.distSq < b.distSq
-                end
-                if a.row ~= b.row then
-                    return a.row < b.row
-                end
-                return a.col < b.col
-            end)
+
+            local candidates = buildDiamondCandidates(offsetX, offsetZ)
+            if #candidates == 0 then
+                candidates = buildDiamondCandidates(0, 0)
+            end
             for _, pt in ipairs(candidates) do
                 pushLocalPoint(part, pt.lx, pt.lz, halfX, halfZ)
             end
@@ -881,6 +952,46 @@ local function buildConfiguredEggSlots(farm, desiredTotal)
     return slots
 end
 
+-- Matches game's 20-stud downward collision check + footprint check against existing farm objects/plants/eggs
+local function hasPlacementObstruction(worldPos, farm, existingEggs)
+    local includeList = {}
+    local important = farm and farm:FindFirstChild("Important")
+    if important then
+        for _, folderName in ipairs({ "Objects_Physical", "Plants_Physical", "Cosmetic_Physical" }) do
+            local folder = important:FindFirstChild(folderName)
+            if folder then
+                table.insert(includeList, folder)
+            end
+        end
+    end
+    for _, egg in ipairs(existingEggs) do
+        if egg and egg.Parent then
+            table.insert(includeList, egg)
+        end
+    end
+    if #includeList == 0 then
+        return false
+    end
+
+    local rayParams = RaycastParams.new()
+    rayParams.FilterType = Enum.RaycastFilterType.Include
+    rayParams.FilterDescendantsInstances = includeList
+    local rayResult = workspace:Raycast(worldPos + Vector3.new(0, 20, 0), Vector3.new(0, -19.8, 0), rayParams)
+    if rayResult then
+        return true
+    end
+
+    local boxParams = OverlapParams.new()
+    boxParams.FilterType = Enum.RaycastFilterType.Include
+    boxParams.FilterDescendantsInstances = includeList
+    boxParams.MaxParts = 1
+    if #workspace:GetPartBoundsInBox(CFrame.new(worldPos + Vector3.new(0, 2.0, 0)), Vector3.new(3.4, 3.6, 3.4), boxParams) > 0 then
+        return true
+    end
+
+    return false
+end
+
 local function isSpotOccupied(worldPos, existingEggs, plannedPositions, failedPositions, checkPlants, farm)
     local p2 = Vector2.new(worldPos.X, worldPos.Z)
     local minClear = math.max(2.6, (tonumber(State.Config.EggLayout.Spacing) or 5.0) - 0.8)
@@ -920,6 +1031,10 @@ local function isSpotOccupied(worldPos, existingEggs, plannedPositions, failedPo
             end
         end
 
+        if hasPlacementObstruction(worldPos, farm, existingEggs) then
+            return true
+        end
+
         local overlapParams = OverlapParams.new()
         overlapParams.FilterDescendantsInstances = CollectionService:GetTagged("Harvestable")
         overlapParams.FilterType = Enum.RaycastFilterType.Include
@@ -932,8 +1047,8 @@ local function isSpotOccupied(worldPos, existingEggs, plannedPositions, failedPo
     return false
 end
 
-local function selectBatchPlacementCFrames(neededCount, existingEggs, failedPositions)
-    local farm = getFarmRoot()
+local function selectBatchPlacementCFrames(neededCount, existingEggs, failedPositions, farm)
+    farm = farm or getFarmRoot()
     if not farm then return {} end
     local slots = buildConfiguredEggSlots(farm, neededCount + #existingEggs)
     if #slots == 0 then return {} end
@@ -1276,20 +1391,6 @@ GuiService.ErrorMessageChanged:Connect(function()
     end
 end)
 
---// UI References declared early
-local StatusLabel
-local TeamCountBadges = {}
-local JunkCountLabel
-local StartBtn, StopBtn, StartStroke, StopStroke
-local StatusDot
-
-setStatus = function(msg)
-    State.Status = msg
-    if StatusLabel then
-        StatusLabel.Text = "STATUS: " .. msg
-    end
-end
-
 local function updateStartStopVisuals()
     if not StartBtn or not StopBtn then return end
     if State.Running then
@@ -1523,6 +1624,8 @@ local function ensureEggToolEquipped(char, humanoid, eggName)
         task.wait(0.04)
     end
     if eggTool.Parent == char then
+        -- Brief settle so server registers newly equipped tool before InputGateway.Activation fires
+        task.wait(0.05)
         return eggTool
     end
     return nil
@@ -1533,14 +1636,15 @@ local isManualPlacing = false
 local function placeEggsStep(forceManual)
     if not forceManual and not State.Config.AutoPlaceEggs then
         warn("[R-HUB] placeEggsStep: AutoPlaceEggs dimatikan, tidak manual")
-        return end
+        return
+    end
     local function canContinue()
         return forceManual or State.Running
     end
 
     local farm = getFarmRoot()
     if not farm then
-        setStatus("Farm milikmu tidak ditemukan!")
+        setStatus("Farm milikmu tidak ditemukan (Owner belum cocok atau kosong?)")
         warn("[R-HUB] placeEggsStep: getFarmRoot() mengembalikan nil")
         return
     end
@@ -1554,7 +1658,7 @@ local function placeEggsStep(forceManual)
     local desired = tonumber(State.Config.MaxEggs) or 3
     local maxTarget = math.min(desired, farmLimit)
 
-    local placedAll = getMyPlacedEggs()
+    local placedAll = getMyPlacedEggs(farm)
     if #placedAll >= maxTarget then
         if forceManual then
             setStatus(string.format("Telur sudah penuh (%d/%d)!", #placedAll, maxTarget))
@@ -1580,7 +1684,7 @@ local function placeEggsStep(forceManual)
 
     while canContinue() and pass < maxPasses do
         pass += 1
-        local currentEggs = getMyPlacedEggs()
+        local currentEggs = getMyPlacedEggs(farm)
         local needed = maxTarget - #currentEggs
         if needed <= 0 then break end
 
@@ -1590,42 +1694,56 @@ local function placeEggsStep(forceManual)
             break
         end
 
-        local batchCFs = selectBatchPlacementCFrames(needed, currentEggs, failedPositions)
+        local batchCFs = selectBatchPlacementCFrames(needed, currentEggs, failedPositions, farm)
         if #batchCFs == 0 then
             setStatus("Semua slot Can_Plant penuh/terhalang!")
             break
         end
 
-        local farmLabel = farm and (farm.Name .. (farm:FindFirstChild("Important") and farm.Important:FindFirstChild("Data") and farm.Important.Data:FindFirstChild("Farm_Number") and (" #" .. tostring(farm.Important.Data.Farm_Number.Value)) or "")) or "?"
+        local farmNumObj = farm:FindFirstChild("Important")
+            and farm.Important:FindFirstChild("Data")
+            and farm.Important.Data:FindFirstChild("Farm_Number")
+        local farmLabel = farm.Name .. (farmNumObj and (" #" .. tostring(farmNumObj.Value)) or "")
         setStatus(string.format("Memasang %s di %s (%d/%d | Percobaan %d)...", State.Config.SelectedEgg, farmLabel, #currentEggs, maxTarget, pass))
 
         local sentShots = {}
         for _, placeCF in ipairs(batchCFs) do
             if not canContinue() then break end
 
-            local activeTool = ensureEggToolEquipped(char, humanoid, State.Config.SelectedEgg)
-            if not activeTool then
-                break
-            end
+            -- Re-verify target spot still lands strictly on owned Can_Plant
+            local validOnPlant, verifiedCF = isPointOnOwnedCanPlant(farm, placeCF.Position)
+            if validOnPlant and verifiedCF then
+                local activeTool = ensureEggToolEquipped(char, humanoid, State.Config.SelectedEgg)
+                if not activeTool then
+                    break
+                end
 
-            activationRE:FireServer(true, placeCF)
-            activationRE:FireServer(false, placeCF)
+                activationRE:FireServer(true, verifiedCF)
+                activationRE:FireServer(false, verifiedCF)
 
-            -- Detect immediately if a newly hatched pet or other tool stole the player's hand mid-shot
-            local postTool = char:FindFirstChildOfClass("Tool")
-            local handStolen = (postTool ~= activeTool)
-            table.insert(sentShots, { Pos = placeCF.Position, HandStolen = handStolen })
+                -- Detect immediately if a newly hatched pet or other tool stole the player's hand mid-shot
+                local postTool = char:FindFirstChildOfClass("Tool")
+                local handStolen = (postTool ~= activeTool)
+                table.insert(sentShots, { Pos = verifiedCF.Position, HandStolen = handStolen })
 
-            if placeDelay > 0 then
-                task.wait(placeDelay)
+                if placeDelay > 0 then
+                    task.wait(placeDelay)
+                else
+                    RunService.Heartbeat:Wait()
+                end
             else
-                RunService.Heartbeat:Wait()
+                table.insert(failedPositions, placeCF.Position)
             end
         end
 
-        -- Wait briefly for server to spawn eggs on Can_Plant
-        task.wait(0.45)
-        local afterEggs = getMyPlacedEggs()
+        -- Wait dynamically up to 1.0s for server to replicate spawned eggs on Can_Plant
+        local expectedAfter = math.min(maxTarget, #currentEggs + #sentShots)
+        local afterEggs = getMyPlacedEggs(farm)
+        local waitDeadline = os.clock() + 1.0
+        while canContinue() and #afterEggs < expectedAfter and os.clock() < waitDeadline do
+            task.wait(0.08)
+            afterEggs = getMyPlacedEggs(farm)
+        end
         if #afterEggs >= maxTarget then
             break
         end
@@ -1653,7 +1771,7 @@ local function placeEggsStep(forceManual)
         humanoid:UnequipTools()
     end)
 
-    local finalCount = #getMyPlacedEggs()
+    local finalCount = #getMyPlacedEggs(farm)
     if forceManual then
         setStatus(string.format("Place Egg Now: %d/%d telur di Can_Plant", finalCount, maxTarget))
     end
@@ -3205,9 +3323,9 @@ do
     end
 
     local perRowBox = makePosNumBox("Telur Per Baris (Grid Mode)", 108, "PerRow", 1, 15, 5)
-    local spacingBox = makePosNumBox("Jarak Antar Telur (Studs)", 138, "Spacing", 3.0, 12.0, 5.0)
+    local spacingBox = makePosNumBox("Jarak Antar Telur (Studs)", 138, "Spacing", 3.0, 12.0, 4.0)
     local offsetXBox = makePosNumBox("Geser Posisi X (Kiri/Kanan)", 168, "OffsetX", -25, 25, 0)
-    local offsetZBox = makePosNumBox("Geser Posisi Z (Maju/Mundur)", 198, "OffsetZ", -25, 25, 0)
+    local offsetZBox = makePosNumBox("Geser Posisi Z (Maju/Mundur)", 198, "OffsetZ", -25, 25, 2.0)
     local placeDelayBox = makePosNumBox("Jeda Pasang (0 = Tanpa Jeda)", 228, "PlaceDelay", 0, 1.0, 0.03)
 
     local setMyPosBtn = create("TextButton", {
@@ -3230,8 +3348,11 @@ do
             setStatus("Karakter/Farm belum siap!")
             return
         end
-        local parts = getOrderedPlantParts(farm, layout.PlotSide or "Left")
-        if #parts == 0 then return end
+        local parts = getOrderedPlantParts(farm, "Both")
+        if #parts == 0 then
+            setStatus("Part Can_Plant tidak ditemukan di farm!")
+            return
+        end
         local bestPart = parts[1]
         local bestDist = math.huge
         for _, p in ipairs(parts) do
@@ -3241,13 +3362,16 @@ do
                 bestPart = p
             end
         end
-        local sideAttr = bestPart:GetAttribute("Side")
-        if sideAttr == "Left" or sideAttr == "Right" then
-            layout.PlotSide = sideAttr
+        local spawnPt = farm:FindFirstChild("Spawn_Point")
+        local detectedSide = getPlantPartSide(bestPart, spawnPt)
+        if detectedSide == "Left" or detectedSide == "Right" then
+            layout.PlotSide = detectedSide
         end
         local rel = bestPart.CFrame:PointToObjectSpace(hrp.Position)
-        layout.OffsetX = math.clamp(math.round(rel.X * 10) / 10, -14, 14)
-        layout.OffsetZ = math.clamp(math.round(rel.Z * 10) / 10, -24, 24)
+        local maxX = math.max(0, bestPart.Size.X * 0.5 - 2.5)
+        local maxZ = math.max(0, bestPart.Size.Z * 0.5 - 2.5)
+        layout.OffsetX = math.clamp(math.round(rel.X * 10) / 10, -maxX, maxX)
+        layout.OffsetZ = math.clamp(math.round(rel.Z * 10) / 10, -maxZ, maxZ)
         saveConfig()
         openPosModal(true)
         setStatus(string.format("Center diatur ke plot %s (%.1f, %.1f)", layout.PlotSide, layout.OffsetX, layout.OffsetZ))
@@ -3267,10 +3391,13 @@ do
     addCorner(resetPosBtn, 6)
     addStroke(resetPosBtn, THEME.Border, 1)
     resetPosBtn.MouseButton1Click:Connect(function()
+        layout.PlotSide = "Left"
+        layout.Pattern = "Diamond"
         layout.OffsetX = 0
-        layout.OffsetZ = 0
-        layout.Spacing = 5.0
+        layout.OffsetZ = 2.0
+        layout.Spacing = 4.0
         layout.PlaceDelay = 0.03
+        layout.LayoutPresetVersion = 2
         saveConfig()
         openPosModal(true)
     end)
@@ -3490,9 +3617,13 @@ do
         if isManualPlacing then return end
         isManualPlacing = true
         task.spawn(function()
-            pcall(function()
+            local ok, err = pcall(function()
                 placeEggsStep(true)
             end)
+            if not ok then
+                warn("[R-HUB] Place Now Error:", err)
+                setStatus("Place Egg Error: " .. tostring(err))
+            end
             isManualPlacing = false
         end)
     end)
@@ -4380,9 +4511,13 @@ do
         if isManualPlacing then return end
         isManualPlacing = true
         task.spawn(function()
-            pcall(function()
+            local ok, err = pcall(function()
                 placeEggsStep(true)
             end)
+            if not ok then
+                warn("[R-HUB] Place Egg Now Error:", err)
+                setStatus("Place Egg Error: " .. tostring(err))
+            end
             isManualPlacing = false
         end)
     end)
