@@ -1,0 +1,136 @@
+--[[
+	Script Toggle Developer Console untuk Mobile
+	Tempatkan sebagai LocalScript di:
+	- StarterPlayer > StarterPlayerScripts, ATAU
+	- StarterGui
+	
+	Cara kerja: Memanfaatkan StarterGui:SetCore("DevConsoleVisible", bool)
+	]]
+
+local Players = game:GetService("Players")
+local StarterGui = game:GetService("StarterGui")
+local UserInputService = game:GetService("UserInputService")
+
+local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+
+-- ==================== KONFIGURASI ====================
+local BUTTON_SIZE = UDim2.new(0, 56, 0, 56)
+local BUTTON_POSITION = UDim2.new(1, -70, 0, 70) -- Kanan atas layar
+local BUTTON_COLOR_OFF = Color3.fromRGB(0, 170, 255) -- Biru
+local BUTTON_COLOR_ON = Color3.fromRGB(255, 60, 60)   -- Merah saat console aktif
+local BUTTON_TEXT_OFF = "Dev"
+local BUTTON_TEXT_ON = "ON"
+local ENABLE_DRAG = true -- Tombol bisa digeser dengan jari/mouse
+-- =====================================================
+
+-- Hapus jika sudah ada (hindari duplikasi saat re-execute)
+local old = playerGui:FindFirstChild("DevConsoleToggleGui")
+if old then
+	old:Destroy()
+end
+
+-- Buat ScreenGui
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "DevConsoleToggleGui"
+screenGui.ResetOnSpawn = false
+screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+screenGui.DisplayOrder = 999
+screenGui.Parent = playerGui
+
+-- Buat tombol floating
+local toggleButton = Instance.new("TextButton")
+toggleButton.Name = "DevConsoleToggleButton"
+toggleButton.Size = BUTTON_SIZE
+toggleButton.Position = BUTTON_POSITION
+toggleButton.BackgroundColor3 = BUTTON_COLOR_OFF
+toggleButton.Text = BUTTON_TEXT_OFF
+toggleButton.TextColor3 = Color3.new(1, 1, 1)
+toggleButton.TextScaled = true
+toggleButton.Font = Enum.Font.GothamBold
+toggleButton.Active = true
+toggleButton.Selectable = false
+toggleButton.Parent = screenGui
+
+-- Sudut lingkaran
+local corner = Instance.new("UICorner")
+corner.CornerRadius = UDim.new(1, 0) -- Bentuk lingkaran penuh
+corner.Parent = toggleButton
+
+-- Border putih
+local stroke = Instance.new("UIStroke")
+stroke.Thickness = 2
+stroke.Color = Color3.fromRGB(255, 255, 255)
+stroke.Parent = toggleButton
+
+-- Status console
+local consoleVisible = false
+
+-- Fungsi buka/tutup Developer Console
+local function toggleConsole()
+	consoleVisible = not consoleVisible
+
+	-- Panggil API Roblox resmi untuk show/hide Dev Console
+	local success, err = pcall(function()
+		StarterGui:SetCore("DevConsoleVisible", consoleVisible)
+	end)
+
+	if not success then
+		warn("[DevConsoleToggle] Gagal mengakses DevConsole: " .. tostring(err))
+	end
+
+	-- Update warna dan teks tombol sebagai indikator
+	if consoleVisible then
+		toggleButton.BackgroundColor3 = BUTTON_COLOR_ON
+		toggleButton.Text = BUTTON_TEXT_ON
+	else
+		toggleButton.BackgroundColor3 = BUTTON_COLOR_OFF
+		toggleButton.Text = BUTTON_TEXT_OFF
+	end
+end
+
+toggleButton.MouseButton1Click:Connect(toggleConsole)
+
+-- ==================== FITUR DRAG (Opsional) ====================
+if ENABLE_DRAG then
+	local dragging = false
+	local dragInput, mouseStart, frameStart
+
+	toggleButton.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1
+			or input.UserInputType == Enum.UserInputType.Touch then
+
+			dragging = true
+			mouseStart = input.Position
+			frameStart = toggleButton.Position
+
+			local conn
+			conn = input.Changed:Connect(function()
+				if input.UserInputState == Enum.UserInputState.End then
+					dragging = false
+					conn:Disconnect()
+				end
+			end)
+		end
+	end)
+
+	toggleButton.InputChanged:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseMovement
+			or input.UserInputType == Enum.UserInputType.TouchMovement then
+			dragInput = input
+		end
+	end)
+
+	UserInputService.InputChanged:Connect(function(input)
+		if input == dragInput and dragging then
+			local delta = input.Position - mouseStart
+			toggleButton.Position = UDim2.new(
+				frameStart.X.Scale, frameStart.X.Offset + delta.X,
+				frameStart.Y.Scale, frameStart.Y.Offset + delta.Y
+			)
+		end
+	end)
+end
+-- ==============================================================
+
+print("[DevConsoleToggle] Aktif. Klik tombol biru di layar untuk membuka Developer Console.")
