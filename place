@@ -1,0 +1,169 @@
+() < deadline do
+		task.wait(0.1)
+		if eggPlacedAtSlot() then
+			return true
+		end
+	end
+	return false
+end
+
+local function tryOnePlacement()
+	local GetFarmAsync = require(ReplicatedStorage.Modules.GetFarmAsync)
+	local farm = GetFarmAsync(LocalPlayer)
+	if not farm then
+		setStatus("Farm belum ditemukan...")
+		return
+	end
+
+	local eggFolder = getEggFolder(farm)
+	if not eggFolder then
+		setStatus("Folder PetEgg tidak ditemukan")
+		return
+	end
+
+	local tools = collectEggTools()
+	if #tools == 0 then
+		setStatus("Tidak ada egg di inventory")
+		running = false
+		return
+	end
+
+	local slots = getLayoutSlots(eggFolder)
+	if #slots == 0 then
+		setStatus("Model 'contoh egg' tidak ditemukan")
+		running = false
+		return
+	end
+
+	local placedPositions = getPlacedPositions(eggFolder)
+	local targetSlot = nil
+	for _, slot in slots do
+		local key = slotKey(slot)
+		if isSlotFree(slot, placedPositions) and (slotAttempts[key] or 0) < MAX_ATTEMPTS_PER_SLOT then
+			targetSlot = slot
+			break
+		end
+	end
+
+	if not targetSlot then
+		local anyFree = false
+		for _, slot in slots do
+			if isSlotFree(slot, placedPositions) then
+				anyFree = true
+				break
+			end
+		end
+		if anyFree then
+			setStatus("Dekatkan karakter ke garden")
+		else
+			setStatus("Semua slot terisi")
+			running = false
+		end
+		return
+	end
+
+	setStatus("Menempatkan egg (sisa " .. #tools .. ")...")
+	local success = placeEggAtSlot(tools[1], targetSlot, eggFolder)
+	if success then
+		slotAttempts = {}
+	else
+		local key = slotKey(targetSlot)
+		slotAttempts[key] = (slotAttempts[key] or 0) + 1
+	end
+end
+
+task.spawn(function()
+	while true do
+		task.wait(PLACE_COOLDOWN)
+		if running then
+			local ok, err = pcall(tryOnePlacement)
+			if not ok then
+				setStatus("Error: " .. tostring(err))
+			end
+		end
+	end
+end)
+
+-- ==================== TOGGLE UI ====================
+local isOpen = false
+local openSize = UDim2.new(0, 260, 0, 190)
+local closedSize = UDim2.new(0, 260, 0, 0)
+
+local function togglePanel()
+	isOpen = not isOpen
+	panel.Visible = true
+	TweenService:Create(panel, TweenInfo.new(0.28, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+		Size = isOpen and openSize or closedSize
+	}):Play()
+	if not isOpen then
+		task.delay(0.28, function()
+			panel.Visible = false
+		end)
+	end
+end
+
+floatBtn.MouseButton1Click:Connect(togglePanel)
+closeBtn.MouseButton1Click:Connect(function()
+	isOpen = false
+	panel.Visible = false
+	panel.Size = closedSize
+end)
+
+startBtn.MouseButton1Click:Connect(function()
+	running = not running
+	if running then
+		startBtn.Text = "⏹ Stop"
+		startBtn.BackgroundColor3 = Color3.fromRGB(180, 0, 0)
+		setStatus("Aktif - mencari egg...")
+	else
+		startBtn.Text = "▶ Start Auto Place"
+		startBtn.BackgroundColor3 = Color3.fromRGB(0, 180, 80)
+		setStatus("Dihentikan")
+	end
+end)
+
+-- Toggle dengan tombol P (opsional)
+UserInputService.InputBegan:Connect(function(input, gameProcessed)
+	if gameProcessed then return end
+	if input.KeyCode == TOGGLE_KEY then
+		running = not running
+		slotAttempts = {}
+		if running then
+			startBtn.Text = "⏹ Stop"
+			startBtn.BackgroundColor3 = Color3.fromRGB(180, 0, 0)
+			setStatus("Aktif (tombol P)")
+		else
+			startBtn.Text = "▶ Start Auto Place"
+			startBtn.BackgroundColor3 = Color3.fromRGB(0, 180, 80)
+			setStatus("Dihentikan (tombol P)")
+		end
+	end
+end)
+
+-- ==================== DRAG TOMBOL FLOATING ====================
+local dragging = false
+local dragInput, mousePos, framePos
+
+floatBtn.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		dragging = true
+		mousePos = input.Position
+		framePos = floatBtn.Position
+		input.Changed:Connect(function()
+			if input.UserInputState == Enum.UserInputState.End then dragging = false end
+		end)
+	end
+end)
+
+floatBtn.InputChanged:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.TouchMovement then
+		dragInput = input
+	end
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+	if input == dragInput and dragging then
+		local delta = input.Position - mousePos
+		floatBtn.Position = UDim2.new(framePos.X.Scale, framePos.X.Offset + delta.X, framePos.Y.Scale, framePos.Y.Offset + delta.Y)
+	end
+end)
