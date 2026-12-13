@@ -733,7 +733,6 @@ local function getGamePingMs()
     return ping
 end
 
---!nocheck
 -- AutoPlaceEggs ==============================================================
 -- Mengambil egg dari inventory (memegang tool egg), lalu menempatkannya di
 -- garden mengikuti susunan letak model "contoh egg" yang sudah ditentukan.
@@ -3145,6 +3144,7 @@ do
         openPosModal(false)
     end)
 
+    local isManualPlacing = false
     local placeNowCfgBtn = create("TextButton", {
         Size = UDim2.fromOffset(90, 22),
         Position = UDim2.fromOffset(146, 3),
