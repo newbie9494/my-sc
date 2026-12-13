@@ -152,8 +152,8 @@ local State = {
             Spacing = 4.0, -- 4.0 studs center-to-center (exact 4x4 PetEgg grid from Studio)
             OffsetX = 0,
             OffsetZ = 2.0, -- exact local Z center on Can_Plant matching Studio contoh egg
-            PlaceDelay = 0.03, -- seconds between placement calls
-            LayoutPresetVersion = 2,
+            PlaceDelay = 0.06, -- seconds between placement calls (> 0.05s InputGateway debounce)
+            LayoutPresetVersion = 3,
         },
         -- MISC Features
         AutoRejoin = false,
@@ -224,13 +224,14 @@ local function loadConfig()
                         if k == "EggLayout" and type(v) == "table" then
                             local oldPresetVer = tonumber(v.LayoutPresetVersion) or 1
                             mergeTableDefaults(State.Config.EggLayout, v)
-                            if oldPresetVer < 2 then
+                            if oldPresetVer < 3 then
                                 State.Config.EggLayout.PlotSide = "Left"
                                 State.Config.EggLayout.Pattern = "Diamond"
                                 State.Config.EggLayout.Spacing = 4.0
                                 State.Config.EggLayout.OffsetX = 0
                                 State.Config.EggLayout.OffsetZ = 2.0
-                                State.Config.EggLayout.LayoutPresetVersion = 2
+                                State.Config.EggLayout.PlaceDelay = 0.06
+                                State.Config.EggLayout.LayoutPresetVersion = 3
                             end
                         elseif State.Config[k] ~= nil then
                             State.Config[k] = v
@@ -787,6 +788,11 @@ local function getOrderedPlantParts(farm, plotSide)
 end
 
 -- Raycast strictly onto the exact owned Can_Plant part (matching game PlacementRaycast)
+local function makeCanPlantHitCFrame(pos)
+    -- Downward LookVector (0, -1, 0) ensures any server raycast along Hit.LookVector hits Can_Plant
+    return CFrame.lookAt(pos, pos + Vector3.new(0, -1, 0), Vector3.new(0, 0, -1))
+end
+
 local function snapWorldPosToCanPlant(part, worldX, worldZ, approxY)
     if not part or not part:IsDescendantOf(workspace) or part.Name ~= "Can_Plant" then
         return nil
@@ -798,7 +804,7 @@ local function snapWorldPosToCanPlant(part, worldX, worldZ, approxY)
     local origin = Vector3.new(worldX, topRefY, worldZ)
     local result = workspace:Raycast(origin, Vector3.new(0, -(part.Size.Y + 40), 0), rayParams)
     if result and result.Instance == part and result.Instance.Name == "Can_Plant" then
-        return CFrame.new(result.Position)
+        return makeCanPlantHitCFrame(result.Position)
     end
     return nil
 end
@@ -818,7 +824,7 @@ local function isPointOnOwnedCanPlant(farm, worldPos)
     local origin = Vector3.new(worldPos.X, worldPos.Y + 20, worldPos.Z)
     local result = workspace:Raycast(origin, Vector3.new(0, -40, 0), rayParams)
     if result and result.Instance and result.Instance:IsA("BasePart") and result.Instance.Name == "Can_Plant" then
-        return true, CFrame.new(result.Position)
+        return true, makeCanPlantHitCFrame(result.Position)
     end
     return false, nil
 end
@@ -1669,7 +1675,9 @@ local function placeEggsStep(forceManual)
 
     local char = LocalPlayer.Character
     local humanoid = char and char:FindFirstChildOfClass("Humanoid")
-    local inputGateway = char and char:FindFirstChild("InputGateway")
+    local playerScripts = LocalPlayer:FindFirstChild("PlayerScripts")
+    local inputGateway = (char and char:FindFirstChild("InputGateway"))
+        or (playerScripts and playerScripts:FindFirstChild("InputGateway"))
     local activationRE = inputGateway and inputGateway:FindFirstChild("Activation")
     if not humanoid or not activationRE then
         setStatus("Menunggu karakter siap...")
@@ -1677,7 +1685,7 @@ local function placeEggsStep(forceManual)
         return
     end
 
-    local placeDelay = tonumber(State.Config.EggLayout.PlaceDelay) or 0.03
+    local placeDelay = tonumber(State.Config.EggLayout.PlaceDelay) or 0.06
     local failedPositions = {}
     local pass = 0
     local maxPasses = 12
@@ -1712,31 +1720,23 @@ local function placeEggsStep(forceManual)
         if pass == 1 then
             local hrp = char:FindFirstChild("HumanoidRootPart")
             local mouseOk, mouseHit = pcall(function() return LocalPlayer:GetMouse().Hit end)
-            local cpInfo = {}
+            local lay = State.Config.EggLayout
+            warn(string.format(
+                "[R-HUB DIAG] Owner=%s | Layout=(%s,%s,sp=%.1f,ox=%.1f,oz=%.1f) | HRP=%s | FirstTarget=%s",
+                tostring(farmOwnerObj and farmOwnerObj.Value),
+                tostring(lay.PlotSide), tostring(lay.Pattern), tonumber(lay.Spacing) or 0, tonumber(lay.OffsetX) or 0, tonumber(lay.OffsetZ) or 0,
+                hrp and tostring(hrp.Position) or "nil",
+                batchCFs[1] and tostring(batchCFs[1].Position) or "nil"
+            ))
             local imp = farm:FindFirstChild("Important")
             local pl = imp and imp:FindFirstChild("Plant_Locations")
             if pl then
                 for _, c in ipairs(pl:GetDescendants()) do
                     if c:IsA("BasePart") and c.Name == "Can_Plant" then
-                        table.insert(cpInfo, string.format("%s(pos=%.2f,%.3f,%.2f|sz=%.1f,%.3f,%.1f)", tostring(c:GetAttribute("Side")), c.Position.X, c.Position.Y, c.Position.Z, c.Size.X, c.Size.Y, c.Size.Z))
+                        warn(string.format("[R-HUB CAN_PLANT] Side=%s | Pos=%.3f,%.3f,%.3f | Size=%.1f,%.3f,%.1f", tostring(c:GetAttribute("Side")), c.Position.X, c.Position.Y, c.Position.Z, c.Size.X, c.Size.Y, c.Size.Z))
                     end
                 end
             end
-            local ps = LocalPlayer:FindFirstChild("PlayerScripts")
-            local psIG = ps and ps:FindFirstChild("InputGateway")
-            local lay = State.Config.EggLayout
-            warn(string.format(
-                "[R-HUB DIAG] Farm=%s | Owner=%s | Act=%s | PsAct=%s | Layout=(%s,%s,sp=%.1f,ox=%.1f,oz=%.1f) | HRP=%s | MouseHit=%s | FirstTarget=%s | CanPlants=[%s]",
-                farm:GetFullName(),
-                tostring(farmOwnerObj and farmOwnerObj.Value),
-                activationRE:GetFullName(),
-                tostring(psIG and psIG:FindFirstChild("Activation") ~= nil),
-                tostring(lay.PlotSide), tostring(lay.Pattern), tonumber(lay.Spacing) or 0, tonumber(lay.OffsetX) or 0, tonumber(lay.OffsetZ) or 0,
-                hrp and tostring(hrp.Position) or "nil",
-                (mouseOk and mouseHit) and tostring(mouseHit.Position) or "nil",
-                batchCFs[1] and tostring(batchCFs[1].Position) or "nil",
-                table.concat(cpInfo, "; ")
-            ))
         end
 
         local sentShots = {}
@@ -1752,6 +1752,7 @@ local function placeEggsStep(forceManual)
                 end
 
                 activationRE:FireServer(true, verifiedCF)
+                RunService.Heartbeat:Wait()
                 activationRE:FireServer(false, verifiedCF)
 
                 -- Detect immediately if a newly hatched pet or other tool stole the player's hand mid-shot
@@ -2276,16 +2277,6 @@ local function makeDraggable(dragHandle, targetFrame, onClickWithoutDrag)
     end)
 end
 
---// Reset panel ke tengah layar (berdasarkan ukuran layar saat ini)
-local function resetPanelPosition()
-    local vp = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1280, 720)
-    local HUB_W, HUB_H = 620, 430
-    -- Posisi tengah dengan sedikit margin bawah agar tidak terlalu ke atas
-    local centerY = (vp.Y / 2) - (HUB_H / 2) + 20
-    MainFrame.Position = UDim2.new(0.5, -HUB_W / 2, 0, centerY)
-    setStatus("Panel direset ke tengah layar")
-end
-
 --// Build ScreenGui
 local ScreenGui = create("ScreenGui", {
     Name = UI_NAME,
@@ -2372,6 +2363,14 @@ local MainFrame = create("Frame", {
 })
 addCorner(MainFrame, 12)
 addStroke(MainFrame, THEME.Border, 1.5, 0)
+
+--// Reset panel ke tengah layar (didefinisikan setelah MainFrame agar tidak nil)
+local function resetPanelPosition()
+    local vp = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1280, 720)
+    local centerY = (vp.Y / 2) - (HUB_H / 2) + 20
+    MainFrame.Position = UDim2.new(0.5, -HUB_W / 2, 0, centerY)
+    setStatus("Panel direset ke tengah layar")
+end
 
 -- Full-size InputSink GuiButton so clicking/dragging/scrolling inside panel never moves game camera
 local InputSink = create("TextButton", {
@@ -3359,7 +3358,7 @@ do
     local spacingBox = makePosNumBox("Jarak Antar Telur (Studs)", 138, "Spacing", 3.0, 12.0, 4.0)
     local offsetXBox = makePosNumBox("Geser Posisi X (Kiri/Kanan)", 168, "OffsetX", -25, 25, 0)
     local offsetZBox = makePosNumBox("Geser Posisi Z (Maju/Mundur)", 198, "OffsetZ", -25, 25, 2.0)
-    local placeDelayBox = makePosNumBox("Jeda Pasang (0 = Tanpa Jeda)", 228, "PlaceDelay", 0, 1.0, 0.03)
+    local placeDelayBox = makePosNumBox("Jeda Pasang (0 = Tanpa Jeda)", 228, "PlaceDelay", 0, 1.0, 0.06)
 
     local setMyPosBtn = create("TextButton", {
         Size = UDim2.fromOffset(162, 28),
@@ -3429,8 +3428,8 @@ do
         layout.OffsetX = 0
         layout.OffsetZ = 2.0
         layout.Spacing = 4.0
-        layout.PlaceDelay = 0.03
-        layout.LayoutPresetVersion = 2
+        layout.PlaceDelay = 0.06
+        layout.LayoutPresetVersion = 3
         saveConfig()
         openPosModal(true)
     end)
@@ -4591,10 +4590,6 @@ do
             ReadyEggConn:Disconnect()
             ReadyEggConn = nil
         end
-        if _G.RHubTapDiagConn then
-            pcall(function() _G.RHubTapDiagConn:Disconnect() end)
-            _G.RHubTapDiagConn = nil
-        end
         ScreenGui:Destroy()
     end)
 end
@@ -4629,24 +4624,3 @@ end)
 -- Activate Default Tabs
 switchSidebar("AUTO HATCH")
 switchSubTab("Main Team")
-
--- Safe Tap Logger (no hookmetamethod): logs Mouse.Hit & Mouse.Target when manually tapping while holding an egg
-if _G.RHubTapDiagConn then
-    pcall(function() _G.RHubTapDiagConn:Disconnect() end)
-    _G.RHubTapDiagConn = nil
-end
-_G.RHubTapDiagConn = UserInputService.InputBegan:Connect(function(input, gameProcessed)
-    if gameProcessed then return end
-    local ut = input.UserInputType
-    if ut ~= Enum.UserInputType.MouseButton1 and ut ~= Enum.UserInputType.Touch then return end
-    local char = LocalPlayer.Character
-    local held = char and char:FindFirstChildOfClass("Tool")
-    if held and held:GetAttribute(InventoryServiceEnums.ITEM_TYPE) == ItemTypeEnums.PetEgg then
-        task.defer(function()
-            local m = LocalPlayer:GetMouse()
-            local hit = m and m.Hit
-            local tgt = m and m.Target
-            warn(string.format("[R-HUB MANUAL TAP] MouseHit=%s | Target=%s", hit and tostring(hit.Position) or "nil", tgt and tgt:GetFullName() or "nil"))
-        end)
-    end
-end)
