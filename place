@@ -1,156 +1,153 @@
 --!nocheck
--- Auto Place Egg | Delta Executor Compatible
-print("[DELTA] Script mulai...")
+-- Auto Place Egg | Delta Jaminan Bekasi
+print("[DELTA] Script dimuat...")
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local UserInputService = game:GetService("UserInputService")
 local VirtualInputManager = game:GetService("VirtualInputManager")
-local TweenService = game:GetService("TweenService")
 
 local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
-print("[DELTA] Player:", LocalPlayer.Name)
 
 -- ================= UI =================
 local screenGui = Instance.new("ScreenGui")
 screenGui.Name = "AutoPlaceEggUI"
 screenGui.ResetOnSpawn = false
-screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 screenGui.DisplayOrder = 999
+screenGui.Active = true
 screenGui.Parent = PlayerGui
 
+-- Tombol floating (besar, warna mencolok)
 local floatBtn = Instance.new("TextButton")
 floatBtn.Name = "FloatingBtn"
-floatBtn.Text = "≡"
-floatBtn.Size = UDim2.new(0, 52, 0, 52)
+floatBtn.Text = "AUTO EGG"
+floatBtn.Size = UDim2.new(0, 120, 0, 50)
 floatBtn.Position = UDim2.new(0, 20, 0, 20)
-floatBtn.BackgroundColor3 = Color3.fromRGB(0, 150, 255)
+floatBtn.BackgroundColor3 = Color3.fromRGB(255, 0, 0)
 floatBtn.TextColor3 = Color3.new(1,1,1)
 floatBtn.Font = Enum.Font.GothamBold
-floatBtn.TextSize = 26
+floatBtn.TextSize = 18
 floatBtn.Active = true
-floatBtn.ZIndex = 100
+floatBtn.ZIndex = 1000
 floatBtn.Parent = screenGui
-Instance.new("UICorner", floatBtn).CornerRadius = UDim.new(0,16)
+Instance.new("UICorner", floatBtn).CornerRadius = UDim.new(0, 12)
 
+-- Panel (awal tersembunyi)
 local panel = Instance.new("Frame")
 panel.Name = "PanelMenu"
-panel.Size = UDim2.new(0, 280, 0, 0)
-panel.Position = UDim2.new(0, 20, 0.5, -220)
-panel.BackgroundColor3 = Color3.fromRGB(25,25,25)
+panel.Size = UDim2.new(0, 260, 0, 0)
+panel.Position = UDim2.new(0, 20, 0.5, -150)
+panel.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
 panel.BorderSizePixel = 0
 panel.Visible = false
-panel.ClipsDescendants = true
 panel.Active = true
-panel.ZIndex = 99
+panel.ZIndex = 999
 panel.Parent = screenGui
-Instance.new("UICorner", panel).CornerRadius = UDim.new(0,14)
-local ps = Instance.new("UIStroke")
-ps.Color = Color3.fromRGB(60,60,60)
-ps.Thickness = 1.5
-ps.Parent = panel
+Instance.new("UICorner", panel).CornerRadius = UDim.new(0, 12)
 
 local title = Instance.new("TextLabel")
 title.Text = "Auto Place Egg"
-title.Size = UDim2.new(1,-60,0,36)
-title.Position = UDim2.new(0,12,0,10)
+title.Size = UDim2.new(1, -40, 0, 30)
+title.Position = UDim2.new(0, 10, 0, 8)
 title.BackgroundTransparency = 1
 title.TextColor3 = Color3.new(1,1,1)
 title.Font = Enum.Font.GothamBold
 title.TextSize = 18
 title.TextXAlignment = Enum.TextXAlignment.Left
-title.ZIndex = 100
+title.ZIndex = 1000
 title.Parent = panel
 
 local closeBtn = Instance.new("TextButton")
-closeBtn.Text = "✕"
-closeBtn.Size = UDim2.new(0,32,0,32)
-closeBtn.Position = UDim2.new(1,-42,0,8)
-closeBtn.BackgroundColor3 = Color3.fromRGB(200,50,50)
+closeBtn.Text = "X"
+closeBtn.Size = UDim2.new(0, 30, 0, 30)
+closeBtn.Position = UDim2.new(1, -38, 0, 6)
+closeBtn.BackgroundColor3 = Color3.fromRGB(200, 50, 50)
 closeBtn.TextColor3 = Color3.new(1,1,1)
 closeBtn.Font = Enum.Font.GothamBold
 closeBtn.TextSize = 18
 closeBtn.Active = true
-closeBtn.ZIndex = 100
+closeBtn.ZIndex = 1000
 closeBtn.Parent = panel
-Instance.new("UICorner", closeBtn).CornerRadius = UDim.new(0,8)
+Instance.new("UICorner", closeBtn).CornerRadius = UDim.new(0, 8)
 
 local startBtn = Instance.new("TextButton")
-startBtn.Text = "▶ Start Auto Place"
-startBtn.Size = UDim2.new(0,240,0,40)
-startBtn.Position = UDim2.new(0,20,0,60)
-startBtn.BackgroundColor3 = Color3.fromRGB(0,180,80)
+startBtn.Text = "START"
+startBtn.Size = UDim2.new(0, 220, 0, 40)
+startBtn.Position = UDim2.new(0, 20, 0, 50)
+startBtn.BackgroundColor3 = Color3.fromRGB(0, 180, 80)
 startBtn.TextColor3 = Color3.new(1,1,1)
 startBtn.Font = Enum.Font.GothamBold
-startBtn.TextSize = 16
+startBtn.TextSize = 18
 startBtn.Active = true
-startBtn.ZIndex = 100
+startBtn.ZIndex = 1000
 startBtn.Parent = panel
-Instance.new("UICorner", startBtn).CornerRadius = UDim.new(0,10)
+Instance.new("UICorner", startBtn).CornerRadius = UDim.new(0, 8)
 
 local statusLabel = Instance.new("TextLabel")
-statusLabel.Text = "Siap. Klik Start atau tekan P."
-statusLabel.Size = UDim2.new(0,240,0,70)
-statusLabel.Position = UDim2.new(0,20,0,110)
+statusLabel.Text = "Siap. Klik START atau tekan P."
+statusLabel.Size = UDim2.new(0, 220, 0, 60)
+statusLabel.Position = UDim2.new(0, 20, 0, 100)
 statusLabel.BackgroundTransparency = 1
-statusLabel.TextColor3 = Color3.fromRGB(200,200,200)
+statusLabel.TextColor3 = Color3.fromRGB(220, 220, 220)
 statusLabel.Font = Enum.Font.Gotham
 statusLabel.TextSize = 14
 statusLabel.TextWrapped = true
 statusLabel.TextXAlignment = Enum.TextXAlignment.Left
 statusLabel.TextYAlignment = Enum.TextYAlignment.Top
-statusLabel.ZIndex = 100
+statusLabel.ZIndex = 1000
 statusLabel.Parent = panel
 
-panel.Size = UDim2.new(0,280,0,240)
+panel.Size = UDim2.new(0, 260, 0, 170)
 
 -- ================= STATE =================
 local running = false
 local slotAttempts = {}
 local isOpen = false
-local openSize = UDim2.new(0,280,0,240)
-local closedSize = UDim2.new(0,280,0,0)
 
 local function setStatus(t)
 	statusLabel.Text = "[Auto Place Egg] "..t
 	print("[DELTA]", t)
 end
 
--- Toggle panel
 local function togglePanel()
 	isOpen = not isOpen
-	print("[DELTA] togglePanel -> isOpen:", isOpen)
+	print("[DELTA] Panel isOpen:", isOpen)
 	panel.Visible = true
-	TweenService:Create(panel, TweenInfo.new(0.25, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-		Size = isOpen and openSize or closedSize
-	}):Play()
+	panel.Size = isOpen and UDim2.new(0, 260, 0, 170) or UDim2.new(0, 260, 0, 0)
 	if not isOpen then
-		task.delay(0.25, function() panel.Visible = false end)
+		task.delay(0.1, function() panel.Visible = false end)
 	end
 end
 
--- Klik tombol floating (Activated + InputBegan cadangan)
-floatBtn.Activated:Connect(function()
-	print("[DELTA] Activated tombol floating")
+-- Klik tombol floating (MouseButton1Click paling andal di Delta)
+floatBtn.MouseButton1Click:Connect(function()
+	print("[DELTA] Klik tombol floating terdeteksi")
 	togglePanel()
 end)
 
-floatBtn.InputBegan:Connect(function(input)
-	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-		print("[DELTA] InputBegan tombol floating")
-		togglePanel()
-	end
-end)
-
-closeBtn.Activated:Connect(function()
+closeBtn.MouseButton1Click:Connect(function()
 	isOpen = false
 	panel.Visible = false
-	panel.Size = closedSize
+	panel.Size = UDim2.new(0, 260, 0, 0)
 	print("[DELTA] Panel ditutup")
 end)
 
--- ================= LOGIC =================
+startBtn.MouseButton1Click:Connect(function()
+	running = not running
+	if running then
+		startBtn.Text = "STOP"
+		startBtn.BackgroundColor3 = Color3.fromRGB(180, 0, 0)
+		setStatus("Aktif")
+	else
+		startBtn.Text = "START"
+		startBtn.BackgroundColor3 = Color3.fromRGB(0, 180, 80)
+		setStatus("Dihentikan")
+	end
+	print("[DELTA] Start/Stop: running =", running)
+end)
+
+-- ================= LOGIC EGG =================
 local EGG_NAMES = {}
 local ok, data = pcall(function() return require(ReplicatedStorage:WaitForChild("Data",5):WaitForChild("PetEggData",5)) end)
 if ok and type(data)=="table" then
@@ -177,7 +174,6 @@ local function collectEggTools()
 	end
 	scan(LocalPlayer:FindFirstChild("Backpack"))
 	scan(LocalPlayer.Character)
-	print("[DELTA] Egg ditemukan:", #tools)
 	return tools
 end
 
@@ -303,7 +299,7 @@ local function tryOnePlacement()
 	if #tools==0 then
 		setStatus("Tidak ada egg")
 		running=false
-		startBtn.Text="▶ Start Auto Place"
+		startBtn.Text="START"
 		startBtn.BackgroundColor3=Color3.fromRGB(0,180,80)
 		return
 	end
@@ -354,59 +350,23 @@ task.spawn(function()
 	end
 end)
 
--- Tombol Start/Stop
-startBtn.Activated:Connect(function()
-	running = not running
-	if running then
-		startBtn.Text = "⏹ Stop"
-		startBtn.BackgroundColor3 = Color3.fromRGB(180,0,0)
-		setStatus("Aktif")
-	else
-		startBtn.Text = "▶ Start Auto Place"
-		startBtn.BackgroundColor3 = Color3.fromRGB(0,180,80)
-		setStatus("Dihentikan")
-	end
-end)
-
--- Toggle dengan tombol P (backup jika klik UI tidak bekerja di Delta)
+-- Tombol P sebagai toggle utama (jika klik UI tidak bekerja di Delta)
 UserInputService.InputBegan:Connect(function(input, gameProcessed)
 	if gameProcessed then return end
 	if input.KeyCode == Enum.KeyCode.P then
 		running = not running
 		slotAttempts={}
 		if running then
-			startBtn.Text="⏹ Stop"
+			startBtn.Text="STOP"
 			startBtn.BackgroundColor3=Color3.fromRGB(180,0,0)
 			setStatus("Aktif (P)")
 		else
-			startBtn.Text="▶ Start Auto Place"
+			startBtn.Text="START"
 			startBtn.BackgroundColor3=Color3.fromRGB(0,180,80)
 			setStatus("Dihentikan (P)")
 		end
-		print("[DELTA] Toggle via tombol P: running =", running)
+		print("[DELTA] Toggle P: running =", running)
 	end
 end)
 
--- Drag tombol floating
-local dragging=false
-local dragInput, mousePos, framePos
-floatBtn.InputBegan:Connect(function(input)
-	if input.UserInputType==Enum.UserInputType.MouseButton1 or input.UserInputType==Enum.UserInputType.Touch then
-		dragging=true
-		mousePos=input.Position
-		framePos=floatBtn.Position
-	end
-end)
-floatBtn.InputChanged:Connect(function(input)
-	if input.UserInputType==Enum.UserInputType.MouseMovement or input.UserInputType==Enum.UserInputType.TouchMovement then
-		dragInput=input
-	end
-end)
-UserInputService.InputChanged:Connect(function(input)
-	if input==dragInput and dragging then
-		local delta = input.Position - mousePos
-		floatBtn.Position = UDim2.new(framePos.X.Scale, framePos.X.Offset+delta.X, framePos.Y.Scale, framePos.Y.Offset+delta.Y)
-	end
-end)
-
-print("[DELTA] Selesai dimuat. Klik ≡ atau tekan P.")
+print("[DELTA] Selesai. Tombol merah 'AUTO EGG' ada di layar. Klik atau tekan P.")
