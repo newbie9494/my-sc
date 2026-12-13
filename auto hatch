@@ -154,6 +154,8 @@ local State = {
             OffsetZ = 2.0, -- exact local Z center on Can_Plant matching Studio contoh egg
             PlaceDelay = 0.06, -- seconds between placement calls (> 0.05s InputGateway debounce)
             LayoutPresetVersion = 4,
+            PlacementMode = "Remote", -- "Remote" (auto Can_Plant grid) | "Manual" (player-marked spawn spots)
+            ManualSpawnPoints = {},   -- { {X=..,Y=..,Z=..}, ... } persisted across sessions
         },
         -- MISC Features
         AutoRejoin = false,
@@ -1058,8 +1060,24 @@ end
 local function selectBatchPlacementCFrames(neededCount, existingEggs, failedPositions, farm)
     farm = farm or getFarmRoot()
     if not farm then return {} end
-    local slots = buildConfiguredEggSlots(farm, neededCount + #existingEggs)
-    if #slots == 0 then return {} end
+
+    local layout = State.Config.EggLayout
+
+    -- Build candidate slots: Manual mode uses player-marked spawn points; Remote mode uses configured Can_Plant grid.
+    local slots = {}
+    if layout.PlacementMode == "Manual" and #layout.ManualSpawnPoints > 0 then
+        for _, sp in ipairs(layout.ManualSpawnPoints) do
+            local pos = Vector3.new(sp.X, sp.Y, sp.Z)
+            local validOnPlant, verifiedCF = isPointOnOwnedCanPlant(farm, pos)
+            if validOnPlant and verifiedCF then
+                table.insert(slots, verifiedCF)
+            end
+        end
+        if #slots == 0 then return {} end
+    else
+        slots = buildConfiguredEggSlots(farm, neededCount + #existingEggs)
+        if #slots == 0 then return {} end
+    end
 
     local chosen = {}
     local plannedPositions = {}
@@ -3181,8 +3199,8 @@ local PosOverlay = create("TextButton", {
 })
 
 local PosBox = create("Frame", {
-    Size = UDim2.fromOffset(360, 326),
-    Position = UDim2.new(0.5, -180, 0.5, -163),
+    Size = UDim2.fromOffset(380, 540),
+    Position = UDim2.new(0.5, -190, 0.5, -270),
     BackgroundColor3 = Color3.fromRGB(18, 18, 22),
     ZIndex = 41,
     Parent = PosOverlay,
@@ -3195,7 +3213,7 @@ create("TextLabel", {
     Position = UDim2.fromOffset(12, 4),
     BackgroundTransparency = 1,
     Font = Enum.Font.GothamBold,
-    Text = "📍 Egg Position & Layout (Dari Jauh)",
+    Text = "🥚 Egg Placement & Manual Spots",
     TextSize = 12,
     TextColor3 = THEME.Accent,
     TextXAlignment = Enum.TextXAlignment.Left,
@@ -3220,9 +3238,116 @@ PosCloseBtn.MouseButton1Click:Connect(function()
     PosOverlay.Visible = false
 end)
 
+--// Manual Spawn Spot helpers (player-marked egg placement locations)
+-- Marks a spot at the character's feet by snapping down to the owned Can_Plant.
+local function findCanPlantUnderPosition(worldPos, farm)
+    farm = farm or getFarmRoot()
+    if not farm then return nil end
+    local important = farm:FindFirstChild("Important")
+    local plantLocs = important and important:FindFirstChild("Plant_Locations")
+    if not plantLocs then return nil end
+    local rayParams = RaycastParams.new()
+    rayParams.FilterType = Enum.RaycastFilterType.Include
+    rayParams.FilterDescendantsInstances = { plantLocs }
+    local origin = Vector3.new(worldPos.X, worldPos.Y + 20, worldPos.Z)
+    local result = workspace:Raycast(origin, Vector3.new(0, -60, 0), rayParams)
+    if result and result.Instance and result.Instance:IsA("BasePart") and result.Instance.Name == "Can_Plant" then
+        return result.Position
+    end
+    return nil
+end
+
+local function markSpotAtCharacter()
+    local farm = getFarmRoot()
+    local char = LocalPlayer.Character
+    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    if not farm or not hrp then
+        setStatus("Karakter/farm belum siap!")
+        return false
+    end
+    if not isFarmOwned(farm) then
+        setStatus("Farm bukan milikmu!")
+        return false
+    end
+    local plantPos = findCanPlantUnderPosition(hrp.Position, farm)
+    if not plantPos then
+        setStatus("Tidak ditemukan Can_Plant di bawah karakter!")
+        return false
+    end
+    local manual = State.Config.EggLayout.ManualSpawnPoints
+    if #manual >= 13 then
+        setStatus("Maksimal 13 spot telah tercapai! Hapus spot lama dulu.")
+        return false
+    end
+    for _, sp in ipairs(manual) do
+        local p = Vector3.new(sp.X, sp.Y, sp.Z)
+        if (p - plantPos).Magnitude < 2.0 then
+            setStatus("Spot sudah ada di lokasi ini!")
+            return false
+        end
+    end
+    table.insert(manual, { X = plantPos.X, Y = plantPos.Y, Z = plantPos.Z })
+    saveConfig()
+    if refreshPosSpotList then refreshPosSpotList() end
+    setStatus(string.format("Spot ditandai #%d di (%.1f, %.1f, %.1f)", #manual, plantPos.X, plantPos.Y, plantPos.Z))
+    return true
+end
+
+local function clearAllSpawnPoints()
+    State.Config.EggLayout.ManualSpawnPoints = {}
+    saveConfig()
+    if refreshPosSpotList then refreshPosSpotList() end
+    setStatus("Semua spot dihapus.")
+end
+
+local function deleteSpawnPoint(idx)
+    local manual = State.Config.EggLayout.ManualSpawnPoints
+    table.remove(manual, idx)
+    saveConfig()
+    if refreshPosSpotList then refreshPosSpotList() end
+    setStatus("Spot #" .. tostring(idx) .. " dihapus.")
+end
+
 local openPosModal
 do
     local layout = State.Config.EggLayout
+
+    -- Row: Placement Mode (Remote | Manual)
+    create("TextLabel", {
+        Size = UDim2.fromOffset(90, 24),
+        Position = UDim2.fromOffset(12, 40),
+        BackgroundTransparency = 1,
+        Font = Enum.Font.GothamBold,
+        Text = "Mode Tempat",
+        TextSize = 11,
+        TextColor3 = THEME.TextSecondary,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        ZIndex = 42,
+        Parent = PosBox,
+    })
+
+    local modeBtns = {}
+    for i, mName in ipairs({ "Remote", "Manual" }) do
+        local b = create("TextButton", {
+            Size = UDim2.fromOffset(74, 24),
+            Position = UDim2.fromOffset(112 + (i - 1) * 80, 40),
+            BackgroundColor3 = THEME.BgInput,
+            Font = Enum.Font.GothamBold,
+            Text = mName,
+            TextSize = 10,
+            TextColor3 = THEME.TextSecondary,
+            ZIndex = 42,
+            Parent = PosBox,
+        })
+        addCorner(b, 6)
+        local st = addStroke(b, THEME.Border, 1)
+        modeBtns[mName] = { Btn = b, Stroke = st }
+        b.MouseButton1Click:Connect(function()
+            layout.PlacementMode = mName
+            saveConfig()
+            openPosModal(true)
+        end)
+    end
 
     -- Row: Plot Side (Left | Right | Both)
     create("TextLabel", {
@@ -3419,14 +3544,152 @@ do
         openPosModal(true)
     end)
 
+    --// Manual Spots Section
+    local markSpotBtn = create("TextButton", {
+        Size = UDim2.fromOffset(162, 26),
+        Position = UDim2.fromOffset(12, 300),
+        BackgroundColor3 = THEME.BgDimBtn,
+        Font = Enum.Font.GothamBold,
+        Text = "📍 Tandai Lokasi (di Karakter)",
+        TextSize = 10,
+        TextColor3 = THEME.AccentBright,
+        ZIndex = 42,
+        Parent = PosBox,
+    })
+    addCorner(markSpotBtn, 6)
+    addStroke(markSpotBtn, THEME.Accent, 1)
+    markSpotBtn.MouseButton1Click:Connect(function()
+        markSpotAtCharacter()
+        openPosModal(true)
+    end)
+
+    local clearSpotBtn = create("TextButton", {
+        Size = UDim2.fromOffset(162, 26),
+        Position = UDim2.new(1, -174, 0, 300),
+        BackgroundColor3 = THEME.BgDimBtn,
+        Font = Enum.Font.GothamBold,
+        Text = "🗑 Hapus Semua Spot",
+        TextSize = 10,
+        TextColor3 = THEME.Red,
+        ZIndex = 42,
+        Parent = PosBox,
+    })
+    addCorner(clearSpotBtn, 6)
+    addStroke(clearSpotBtn, THEME.Red, 1)
+    clearSpotBtn.MouseButton1Click:Connect(function()
+        clearAllSpawnPoints()
+        openPosModal(true)
+    end)
+
     create("TextLabel", {
-        Size = UDim2.new(1, -24, 0, 22),
-        Position = UDim2.fromOffset(12, 296),
+        Size = UDim2.fromOffset(200, 20),
+        Position = UDim2.fromOffset(12, 334),
+        BackgroundTransparency = 1,
+        Font = Enum.Font.GothamBold,
+        Text = "Spot yang Ditandai:",
+        TextSize = 11,
+        TextColor3 = THEME.TextSecondary,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        ZIndex = 42,
+        Parent = PosBox,
+    })
+
+    local spotListContainer = create("Frame", {
+        Size = UDim2.new(1, -24, 0, 108),
+        Position = UDim2.fromOffset(12, 354),
+        BackgroundColor3 = THEME.BgInput,
+        ZIndex = 42,
+        Parent = PosBox,
+    })
+    addCorner(spotListContainer, 6)
+    addStroke(spotListContainer, THEME.Border, 1)
+
+    local spotListLayout = create("UIListLayout", {
+        SortOrder = Enum.SortOrder.LayoutOrder,
+        Padding = UDim.new(0, 4),
+        Parent = spotListContainer,
+    })
+
+    local spotListPadding = create("UIPadding", {
+        PaddingLeft = UDim.new(0, 6),
+        PaddingRight = UDim.new(0, 6),
+        PaddingTop = UDim.new(0, 4),
+        PaddingBottom = UDim.new(0, 4),
+        Parent = spotListContainer,
+    })
+
+    local spotRows = {}
+
+    local function refreshPosSpotList()
+        for _, row in ipairs(spotRows) do
+            if row.Frame then row.Frame:Destroy() end
+        end
+        spotRows = {}
+        local manual = State.Config.EggLayout.ManualSpawnPoints
+        for i, sp in ipairs(manual) do
+            local rowFrame = create("Frame", {
+                Size = UDim2.new(1, 0, 0, 22),
+                BackgroundTransparency = 1,
+                LayoutOrder = i,
+                Parent = spotListContainer,
+            })
+            local posLabel = create("TextLabel", {
+                Size = UDim2.new(1, -42, 0, 20),
+                Position = UDim2.fromOffset(4, 1),
+                BackgroundTransparency = 1,
+                Font = Enum.Font.Gotham,
+                Text = string.format("#%d  (%.1f, %.1f, %.1f)", i, sp.X, sp.Y, sp.Z),
+                TextSize = 10,
+                TextColor3 = THEME.TextPrimary,
+                TextXAlignment = Enum.TextXAlignment.Left,
+                ZIndex = 43,
+                Parent = rowFrame,
+            })
+            local delBtn = create("TextButton", {
+                Size = UDim2.fromOffset(30, 20),
+                Position = UDim2.new(1, -34, 0, 1),
+                BackgroundColor3 = THEME.BgDimBtn,
+                Font = Enum.Font.GothamBold,
+                Text = "Hapus",
+                TextSize = 9,
+                TextColor3 = THEME.Red,
+                ZIndex = 43,
+                Parent = rowFrame,
+            })
+            addCorner(delBtn, 4)
+            addStroke(delBtn, THEME.Red, 1)
+            delBtn.MouseButton1Click:Connect(function()
+                deleteSpawnPoint(i)
+            end)
+            table.insert(spotRows, { Frame = rowFrame })
+        end
+        local contentHeight = #manual * 26 + 8
+        local maxH = 108
+        spotListContainer.Size = UDim2.new(1, -24, 0, math.min(contentHeight, maxH))
+    end
+
+    local spotStatusLabel = create("TextLabel", {
+        Size = UDim2.new(1, -24, 0, 20),
+        Position = UDim2.fromOffset(12, 472),
         BackgroundTransparency = 1,
         Font = Enum.Font.Gotham,
-        Text = "Tips: Diamond = 1-3-5-3-1 seperti foto! Pasang otomatis dari jauh tanpa jalan.",
+        Text = "",
         TextSize = 10,
+        TextColor3 = THEME.TextMuted,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        ZIndex = 42,
+        Parent = PosBox,
+    })
+
+    create("TextLabel", {
+        Size = UDim2.new(1, -24, 0, 44),
+        Position = UDim2.fromOffset(12, 494),
+        BackgroundTransparency = 1,
+        Font = Enum.Font.Gotham,
+        Text = "Mode Manual: pasang telur hanya di spot yang ditandai (maks 13). Spot tersimpan selama tidak dihapus.\nMode Remote: pasang otomatis pada grid Can_Plant tanpa perlu menandai.",
+        TextSize = 9,
         TextColor3 = THEME.TextSecondary,
+        TextXAlignment = Enum.TextXAlignment.Left,
         ZIndex = 42,
         Parent = PosBox,
     })
@@ -3444,11 +3707,19 @@ do
             objs.Btn.TextColor3 = active and THEME.Accent or THEME.TextSecondary
             objs.Stroke.Color = active and THEME.AccentDim or THEME.Border
         end
+        for mName, objs in pairs(modeBtns) do
+            local active = (layout.PlacementMode == mName)
+            objs.Btn.BackgroundColor3 = active and Color3.fromRGB(48, 38, 14) or THEME.BgInput
+            objs.Btn.TextColor3 = active and THEME.Accent or THEME.TextSecondary
+            objs.Stroke.Color = active and THEME.AccentDim or THEME.Border
+        end
         perRowBox.Text = tostring(layout.PerRow)
         spacingBox.Text = tostring(layout.Spacing)
         offsetXBox.Text = tostring(layout.OffsetX)
         offsetZBox.Text = tostring(layout.OffsetZ)
         placeDelayBox.Text = tostring(layout.PlaceDelay)
+        refreshPosSpotList()
+        spotStatusLabel.Text = string.format("Spot: %d / 13  |  Mode: %s", #State.Config.EggLayout.ManualSpawnPoints, layout.PlacementMode)
         if not keepOpen then
             PosOverlay.Visible = true
         end
