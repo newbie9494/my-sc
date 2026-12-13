@@ -1722,15 +1722,19 @@ local function placeEggsStep(forceManual)
                     end
                 end
             end
+            local ps = LocalPlayer:FindFirstChild("PlayerScripts")
+            local psIG = ps and ps:FindFirstChild("InputGateway")
+            local lay = State.Config.EggLayout
             warn(string.format(
-                "[R-HUB DIAG] Farm=%s | Owner=%s | LocalPlayer=%s | HRP=%s | MouseHit=%s | FirstTarget=%s | BatchCount=%d | CanPlants=[%s]",
+                "[R-HUB DIAG] Farm=%s | Owner=%s | Act=%s | PsAct=%s | Layout=(%s,%s,sp=%.1f,ox=%.1f,oz=%.1f) | HRP=%s | MouseHit=%s | FirstTarget=%s | CanPlants=[%s]",
                 farm:GetFullName(),
                 tostring(farmOwnerObj and farmOwnerObj.Value),
-                LocalPlayer.Name,
+                activationRE:GetFullName(),
+                tostring(psIG and psIG:FindFirstChild("Activation") ~= nil),
+                tostring(lay.PlotSide), tostring(lay.Pattern), tonumber(lay.Spacing) or 0, tonumber(lay.OffsetX) or 0, tonumber(lay.OffsetZ) or 0,
                 hrp and tostring(hrp.Position) or "nil",
                 (mouseOk and mouseHit) and tostring(mouseHit.Position) or "nil",
                 batchCFs[1] and tostring(batchCFs[1].Position) or "nil",
-                #batchCFs,
                 table.concat(cpInfo, "; ")
             ))
         end
@@ -4587,6 +4591,10 @@ do
             ReadyEggConn:Disconnect()
             ReadyEggConn = nil
         end
+        if _G.RHubTapDiagConn then
+            pcall(function() _G.RHubTapDiagConn:Disconnect() end)
+            _G.RHubTapDiagConn = nil
+        end
         ScreenGui:Destroy()
     end)
 end
@@ -4622,26 +4630,23 @@ end)
 switchSidebar("AUTO HATCH")
 switchSubTab("Main Team")
 
--- Temporary Manual Egg Placement Spy (logs exact game remote & args when placing 1 egg manually)
-if not _G.RHubEggSpyInstalled and typeof(hookmetamethod) == "function" and typeof(getnamecallmethod) == "function" and typeof(checkcaller) == "function" then
-    _G.RHubEggSpyInstalled = true
-    pcall(function()
-        local oldNamecall
-        oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
-            local method = getnamecallmethod()
-            if not checkcaller() and (method == "FireServer" or method == "InvokeServer") then
-                local char = LocalPlayer.Character
-                local held = char and char:FindFirstChildOfClass("Tool")
-                if held and held:GetAttribute(InventoryServiceEnums.ITEM_TYPE) == ItemTypeEnums.PetEgg then
-                    local args = { ... }
-                    local parts = {}
-                    for i, v in ipairs(args) do
-                        table.insert(parts, string.format("arg%d(%s)=%s", i, typeof(v), tostring(v)))
-                    end
-                    warn(string.format("[R-HUB MANUAL SPY] %s:%s(%s)", self:GetFullName(), method, table.concat(parts, ", ")))
-                end
-            end
-            return oldNamecall(self, ...)
-        end)
-    end)
+-- Safe Tap Logger (no hookmetamethod): logs Mouse.Hit & Mouse.Target when manually tapping while holding an egg
+if _G.RHubTapDiagConn then
+    pcall(function() _G.RHubTapDiagConn:Disconnect() end)
+    _G.RHubTapDiagConn = nil
 end
+_G.RHubTapDiagConn = UserInputService.InputBegan:Connect(function(input, gameProcessed)
+    if gameProcessed then return end
+    local ut = input.UserInputType
+    if ut ~= Enum.UserInputType.MouseButton1 and ut ~= Enum.UserInputType.Touch then return end
+    local char = LocalPlayer.Character
+    local held = char and char:FindFirstChildOfClass("Tool")
+    if held and held:GetAttribute(InventoryServiceEnums.ITEM_TYPE) == ItemTypeEnums.PetEgg then
+        task.defer(function()
+            local m = LocalPlayer:GetMouse()
+            local hit = m and m.Hit
+            local tgt = m and m.Target
+            warn(string.format("[R-HUB MANUAL TAP] MouseHit=%s | Target=%s", hit and tostring(hit.Position) or "nil", tgt and tgt:GetFullName() or "nil"))
+        end)
+    end
+end)
