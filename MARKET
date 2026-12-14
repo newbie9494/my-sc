@@ -26,52 +26,54 @@ local HttpService = game:GetService("HttpService")
 local TeleportService = game:GetService("TeleportService")
 local GuiService = game:GetService("GuiService")
 local RunService = game:GetService("RunService")
-local CoreGui = game:GetService("CoreGui")
+local okCoreGui, CoreGui = pcall(function() return game:GetService("CoreGui") end)
+if not okCoreGui then CoreGui = nil end
 
 local LocalPlayer = Players.LocalPlayer or Players.PlayerAdded:Wait()
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
 --// Safe Module & Remote Loaders
-local Modules = ReplicatedStorage:WaitForChild("Modules")
-local DataFolder = ReplicatedStorage:WaitForChild("Data")
-local GameEvents = ReplicatedStorage:WaitForChild("GameEvents")
+local Modules = ReplicatedStorage:WaitForChild("Modules", 15)
+local DataFolder = ReplicatedStorage:WaitForChild("Data", 15)
+local GameEvents = ReplicatedStorage:WaitForChild("GameEvents", 15)
 
 local function safeRequire(inst)
-    if not inst then return nil end
+    if not inst or typeof(inst) ~= "Instance" then return nil end
     local ok, mod = pcall(require, inst)
     if ok then return mod end
     return nil
 end
 
-local DataService = safeRequire(Modules:FindFirstChild("DataService"))
-local ReplicationReciever = safeRequire(Modules:FindFirstChild("ReplicationReciever"))
-local TeleportUIController = safeRequire(Modules:FindFirstChild("TeleportUIController"))
-local ItemNameFinder = safeRequire(Modules:FindFirstChild("ItemNameFinder"))
+local DataService = Modules and safeRequire(Modules:FindFirstChild("DataService"))
+local ReplicationReciever = Modules and safeRequire(Modules:FindFirstChild("ReplicationReciever"))
+local TeleportUIController = Modules and safeRequire(Modules:FindFirstChild("TeleportUIController"))
+local ItemNameFinder = Modules and safeRequire(Modules:FindFirstChild("ItemNameFinder"))
 local CalculateWeight = safeRequire(ReplicatedStorage:FindFirstChild("Calculate_Weight"))
-local MutationHandler = safeRequire(Modules:FindFirstChild("MutationHandler"))
+local MutationHandler = Modules and safeRequire(Modules:FindFirstChild("MutationHandler"))
 
-local TradeControllers = Modules:FindFirstChild("TradeControllers")
+local TradeControllers = Modules and Modules:FindFirstChild("TradeControllers")
 local TradeWorldController = safeRequire(TradeControllers and TradeControllers:FindFirstChild("TradeWorldController"))
 
-local TradeBoothsData = safeRequire(DataFolder:FindFirstChild("TradeBoothsData"))
-local TradeWorldData = safeRequire(DataFolder:FindFirstChild("TradeWorldData"))
-local PetRegistry = safeRequire(DataFolder:FindFirstChild("PetRegistry"))
+local TradeBoothsData = DataFolder and safeRequire(DataFolder:FindFirstChild("TradeBoothsData"))
+local TradeWorldData = DataFolder and safeRequire(DataFolder:FindFirstChild("TradeWorldData"))
+local PetRegistryModule = DataFolder and DataFolder:FindFirstChild("PetRegistry")
+local PetRegistry = safeRequire(PetRegistryModule)
 local PetList = (PetRegistry and PetRegistry.PetList) or {}
-local PetMutationRegistry = safeRequire(PetRegistry and PetRegistry:FindFirstChild("PetMutationRegistry") or DataFolder:FindFirstChild("PetRegistry") and DataFolder.PetRegistry:FindFirstChild("PetMutationRegistry"))
-local PetUtilities = safeRequire(Modules:FindFirstChild("PetServices") and Modules.PetServices:FindFirstChild("PetUtilities"))
-local SeedData = safeRequire(DataFolder:FindFirstChild("SeedData")) or {}
-local InventoryServiceEnums = safeRequire(DataFolder:FindFirstChild("EnumRegistry") and DataFolder.EnumRegistry:FindFirstChild("InventoryServiceEnums")) or {}
+local PetMutationRegistry = safeRequire(PetRegistryModule and PetRegistryModule:FindFirstChild("PetMutationRegistry"))
+local PetUtilities = safeRequire(Modules and Modules:FindFirstChild("PetServices") and Modules.PetServices:FindFirstChild("PetUtilities"))
+local SeedData = (DataFolder and safeRequire(DataFolder:FindFirstChild("SeedData"))) or {}
+local InventoryServiceEnums = safeRequire(DataFolder and DataFolder:FindFirstChild("EnumRegistry") and DataFolder.EnumRegistry:FindFirstChild("InventoryServiceEnums")) or {}
 
-local TradeEvents = GameEvents:WaitForChild("TradeEvents")
-local BoothEvents = TradeEvents:WaitForChild("Booths")
-local ClaimBoothRE = BoothEvents:WaitForChild("ClaimBooth")
-local RemoveBoothRE = BoothEvents:WaitForChild("RemoveBooth")
-local CreateListingRF = BoothEvents:WaitForChild("CreateListing")
-local RemoveListingRF = BoothEvents:WaitForChild("RemoveListing")
-local BuyListingRF = BoothEvents:WaitForChild("BuyListing")
-local AddToHistoryRE = BoothEvents:FindFirstChild("AddToHistory")
+local TradeEvents = GameEvents and GameEvents:WaitForChild("TradeEvents", 10)
+local BoothEvents = TradeEvents and TradeEvents:WaitForChild("Booths", 10)
+local ClaimBoothRE = BoothEvents and BoothEvents:FindFirstChild("ClaimBooth")
+local RemoveBoothRE = BoothEvents and BoothEvents:FindFirstChild("RemoveBooth")
+local CreateListingRF = BoothEvents and BoothEvents:FindFirstChild("CreateListing")
+local RemoveListingRF = BoothEvents and BoothEvents:FindFirstChild("RemoveListing")
+local BuyListingRF = BoothEvents and BoothEvents:FindFirstChild("BuyListing")
+local AddToHistoryRE = BoothEvents and BoothEvents:FindFirstChild("AddToHistory")
 
-local TradeWorldEvents = GameEvents:FindFirstChild("TradeWorld")
+local TradeWorldEvents = GameEvents and GameEvents:FindFirstChild("TradeWorld")
 local TravelToTradeWorldRE = TradeWorldEvents and TradeWorldEvents:FindFirstChild("TravelToTradeWorld")
 
 local BoothReplicator = ReplicationReciever and ReplicationReciever.new("Booths") or nil
@@ -809,6 +811,7 @@ GuiService.ErrorMessageChanged:Connect(function(msg)
 end)
 
 task.spawn(function()
+    if not CoreGui then return end
     local promptGui = CoreGui:FindFirstChild("RobloxPromptGui")
     if promptGui then
         local overlay = promptGui:FindFirstChild("promptOverlay")
@@ -1095,6 +1098,7 @@ end
 local function ensureBoothStep()
     if not State.Config.AutoClaimBooth then return true end
     if not isInTradeWorld() then return false end
+    if not ClaimBoothRE or not RemoveBoothRE then return false end
 
     local myBooth = getMyBoothUUID()
     if not myBooth then
@@ -1162,6 +1166,7 @@ end
 
 local function autoSellStep()
     if not State.Config.AutoSell then return end
+    if not CreateListingRF then return end
     if not getMyBoothUUID() then return end
 
     local maxL = math.clamp(tonumber(State.Config.MaxListings) or 50, 1, 50)
@@ -1227,6 +1232,7 @@ end
 local BuyAttemptCooldown = {}
 local function autoBuyStep()
     if not State.Config.AutoBuy then return end
+    if not BuyListingRF then return end
     local rules = State.Config.BuyRules or {}
     local activeRules = {}
     for _, r in ipairs(rules) do
@@ -2145,7 +2151,7 @@ end
 --// =====================================================
 --// SUB-TAB 1: AUTO SELL (Pick Pet/Fruit + Weight/Age/Price + Max 50)
 --// =====================================================
-do
+local function buildAutoSellTab()
     local sellView = SubTabFrames["Auto Sell"]
 
     local formCard = create("Frame", {
@@ -2388,11 +2394,12 @@ do
     OnRulesChangedCallback = renderSellRules
     renderSellRules()
 end
+buildAutoSellTab()
 
 --// =====================================================
 --// SUB-TAB 2: AUTO BUY (Target Item, Age, Weight, Max Price)
 --// =====================================================
-do
+local function buildAutoBuyTab()
     local buyView = SubTabFrames["Auto Buy"]
 
     local formCard = create("Frame", {
@@ -2617,11 +2624,12 @@ do
 
     renderBuyRules()
 end
+buildAutoBuyTab()
 
 --// =====================================================
 --// SUB-TAB 3: BOOTH & HOP SERVER SETTINGS
 --// =====================================================
-do
+local function buildBoothHopTab()
     local bhView = SubTabFrames["Booth & Hop"]
     local bhScroll = create("ScrollingFrame", {
         Size = UDim2.fromScale(1, 1),
@@ -2806,11 +2814,12 @@ do
         saveConfig()
     end)
 end
+buildBoothHopTab()
 
 --// =====================================================
 --// PAGE 2: INVENTORY (Bag Viewer + Quick "+ Sell" Button)
 --// =====================================================
-do
+local function buildInventoryTab()
     local invPage = SidebarPages["INVENTORY"]
     local top = create("Frame", {
         Size = UDim2.new(1, -16, 0, 32),
@@ -2954,11 +2963,12 @@ do
     invSearch:GetPropertyChangedSignal("Text"):Connect(renderInv)
     OnInventoryRefreshCallback = renderInv
 end
+buildInventoryTab()
 
 --// =====================================================
 --// PAGE 3: LOGS (Session Summary & Real-Time Feed)
 --// =====================================================
-do
+local function buildLogsTab()
     local logPage = SidebarPages["LOGS"]
     local statsBanner = create("Frame", {
         Size = UDim2.new(1, -16, 0, 40),
@@ -3046,11 +3056,12 @@ do
     OnLogUpdatedCallback = renderLogs
     renderLogs()
 end
+buildLogsTab()
 
 --// =====================================================
 --// PAGE 4: MISC (Anti-AFK, Rejoin, Discord Webhook, Unload)
 --// =====================================================
-do
+local function buildMiscTab()
     local miscPage = SidebarPages["MISC"]
     local miscScroll = create("ScrollingFrame", {
         Size = UDim2.new(1, -16, 1, -16),
@@ -3342,6 +3353,7 @@ do
         ScreenGui:Destroy()
     end)
 end
+buildMiscTab()
 
 --// Live Status & Footer Ticker
 task.spawn(function()
