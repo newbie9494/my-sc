@@ -383,18 +383,91 @@ local function buildPetToolMap()
     return map
 end
 
+local EGG_NAMES = {}
+if okPetEggData and type(PetEggData) == "table" then
+    for eggName in pairs(PetEggData) do
+        EGG_NAMES[eggName] = true
+    end
+end
+if type(PetEggs) == "table" then
+    for eggName in pairs(PetEggs) do
+        EGG_NAMES[eggName] = true
+    end
+end
+
+local function isEggTool(tool)
+    if not tool or not tool:IsA("Tool") then return false end
+    local uses = tonumber(
+        tool:GetAttribute("Uses")
+        or (InventoryServiceEnums and InventoryServiceEnums.Uses and tool:GetAttribute(InventoryServiceEnums.Uses))
+    )
+    if uses ~= nil and uses <= 0 then return false end
+    if tool:GetAttribute("ItemType") == "PetEgg" then return true end
+    if tool:GetAttribute("EggName") ~= nil then return true end
+    if InventoryServiceEnums and ItemTypeEnums then
+        if InventoryServiceEnums.ITEM_TYPE and tool:GetAttribute(InventoryServiceEnums.ITEM_TYPE) == ItemTypeEnums.PetEgg then
+            return true
+        end
+        if InventoryServiceEnums.EggName and tool:GetAttribute(InventoryServiceEnums.EggName) ~= nil then
+            return true
+        end
+    end
+    if EGG_NAMES[tool.Name] == true then return true end
+    local lowerName = tool.Name:lower()
+    for eggName in pairs(EGG_NAMES) do
+        if lowerName:find(eggName:lower(), 1, true) then
+            return true
+        end
+    end
+    return false
+end
+
+local function collectEggTools()
+    local tools = {}
+    local function scan(parent)
+        if not parent then return end
+        for _, child in ipairs(parent:GetChildren()) do
+            if isEggTool(child) then
+                table.insert(tools, child)
+            end
+        end
+    end
+    scan(LocalPlayer.Character)
+    scan(LocalPlayer:FindFirstChild("Backpack"))
+    return tools
+end
+
+local function getToolEggName(tool)
+    if not tool or not tool:IsA("Tool") then return nil end
+    local attrName = (InventoryServiceEnums and InventoryServiceEnums.EggName and tool:GetAttribute(InventoryServiceEnums.EggName))
+        or tool:GetAttribute("EggName")
+    if type(attrName) == "string" and attrName ~= "" then
+        return attrName
+    end
+    if EGG_NAMES[tool.Name] then
+        return tool.Name
+    end
+    local lowerName = tool.Name:lower()
+    for eggName in pairs(EGG_NAMES) do
+        if lowerName:find(eggName:lower(), 1, true) then
+            return eggName
+        end
+    end
+    return nil
+end
+
 local function getEggInventoryCounts()
     local counts = {}
     local function scanContainer(container)
         if not container then return end
         for _, child in ipairs(container:GetChildren()) do
-            if child:IsA("Tool") then
-                local itemType = child:GetAttribute(InventoryServiceEnums.ITEM_TYPE)
-                local eggName = child:GetAttribute(InventoryServiceEnums.EggName)
-                if itemType == ItemTypeEnums.PetEgg and eggName then
-                    local uses = tonumber(child:GetAttribute(InventoryServiceEnums.Uses)) or 1
-                    counts[eggName] = (counts[eggName] or 0) + uses
-                end
+            if isEggTool(child) then
+                local eggName = getToolEggName(child) or child.Name
+                local uses = tonumber(
+                    (InventoryServiceEnums and InventoryServiceEnums.Uses and child:GetAttribute(InventoryServiceEnums.Uses))
+                    or child:GetAttribute("Uses")
+                ) or 1
+                counts[eggName] = (counts[eggName] or 0) + uses
             end
         end
     end
@@ -404,33 +477,27 @@ local function getEggInventoryCounts()
 end
 
 local function findEggTool(eggName)
-    local char = LocalPlayer.Character
-    if char then
-        for _, child in ipairs(char:GetChildren()) do
-            if child:IsA("Tool")
-                and child:GetAttribute(InventoryServiceEnums.ITEM_TYPE) == ItemTypeEnums.PetEgg
-                and child:GetAttribute(InventoryServiceEnums.EggName) == eggName then
-                local uses = tonumber(child:GetAttribute(InventoryServiceEnums.Uses)) or 1
-                if uses > 0 then
+    local lowerTarget = eggName and tostring(eggName):lower() or nil
+    local function matchesContainer(container)
+        if not container then return nil end
+        for _, child in ipairs(container:GetChildren()) do
+            if isEggTool(child) then
+                if not lowerTarget then
+                    return child
+                end
+                local toolEggName = getToolEggName(child)
+                if (toolEggName and toolEggName:lower() == lowerTarget)
+                    or child.Name:lower() == lowerTarget
+                    or child.Name:lower():find(lowerTarget, 1, true) then
                     return child
                 end
             end
         end
+        return nil
     end
-    local backpack = LocalPlayer:FindFirstChild("Backpack")
-    if backpack then
-        for _, child in ipairs(backpack:GetChildren()) do
-            if child:IsA("Tool")
-                and child:GetAttribute(InventoryServiceEnums.ITEM_TYPE) == ItemTypeEnums.PetEgg
-                and child:GetAttribute(InventoryServiceEnums.EggName) == eggName then
-                local uses = tonumber(child:GetAttribute(InventoryServiceEnums.Uses)) or 1
-                if uses > 0 then
-                    return child
-                end
-            end
-        end
-    end
-    return nil
+
+    local found = matchesContainer(LocalPlayer.Character) or matchesContainer(LocalPlayer:FindFirstChild("Backpack"))
+    return found
 end
 
 local function getMyPlacedEggs(ownedFarm)
@@ -766,18 +833,57 @@ end
 local function clickWorldPosition(worldPos)
     local camera = workspace.CurrentCamera
     if not camera then return false end
+
     local screenPos, onScreen = camera:WorldToViewportPoint(worldPos)
-    if not onScreen then return false end
+    local adjustedCamera = false
+    local prevCamType, prevCamCF
+
+    if not onScreen then
+        prevCamType = camera.CameraType
+        prevCamCF = camera.CFrame
+        camera.CameraType = Enum.CameraType.Scriptable
+        camera.CFrame = CFrame.lookAt(worldPos + Vector3.new(0, 18, 10), worldPos)
+        adjustedCamera = true
+        RunService.RenderStepped:Wait()
+        screenPos, onScreen = camera:WorldToViewportPoint(worldPos)
+    end
+
+    if not onScreen then
+        if adjustedCamera then
+            camera.CameraType = prevCamType
+            camera.CFrame = prevCamCF
+        end
+        return false
+    end
+
     pcall(function()
         UserInputService.MouseBehavior = Enum.MouseBehavior.Default
     end)
     task.wait(0.15)
-    local okClick = pcall(function()
-        VirtualInputManager:SendMouseMoveEvent(screenPos.X, screenPos.Y, game)
-        VirtualInputManager:SendMouseButtonEvent(screenPos.X, screenPos.Y, 0, true, game, 0)
-        task.wait(0.1)
-        VirtualInputManager:SendMouseButtonEvent(screenPos.X, screenPos.Y, 0, false, game, 0)
-    end)
+
+    local okClick = false
+    if UserInputService.TouchEnabled and not UserInputService.MouseEnabled then
+        okClick = pcall(function()
+            VirtualInputManager:SendTouchEvent(1, 0, screenPos.X, screenPos.Y)
+            task.wait(0.1)
+            VirtualInputManager:SendTouchEvent(1, 2, screenPos.X, screenPos.Y)
+        end)
+    end
+    if not okClick then
+        okClick = pcall(function()
+            VirtualInputManager:SendMouseMoveEvent(screenPos.X, screenPos.Y, game)
+            VirtualInputManager:SendMouseButtonEvent(screenPos.X, screenPos.Y, 0, true, game, 0)
+            task.wait(0.1)
+            VirtualInputManager:SendMouseButtonEvent(screenPos.X, screenPos.Y, 0, false, game, 0)
+        end)
+    end
+
+    if adjustedCamera then
+        task.wait(0.05)
+        camera.CameraType = prevCamType
+        camera.CFrame = prevCamCF
+    end
+
     return okClick
 end
 
@@ -1298,24 +1404,25 @@ local function equipTeamAndWait(teamName)
     return true
 end
 
--- Ensure we are holding the exact Egg tool (re-equips if interrupted by newly hatched pet tool!)
+-- Ensure we are holding the Egg tool (prefers SelectedEgg, falls back to any egg in Backpack/Character)
 local function ensureEggToolEquipped(char, humanoid, eggName)
     if not char or not humanoid then return nil end
 
+    local preferredTool = findEggTool(eggName)
     local held = char:FindFirstChildOfClass("Tool")
     if held then
-        local isTargetEgg = (held:GetAttribute(InventoryServiceEnums.ITEM_TYPE) == ItemTypeEnums.PetEgg)
-            and (held:GetAttribute(InventoryServiceEnums.EggName) == eggName)
-            and ((tonumber(held:GetAttribute(InventoryServiceEnums.Uses)) or 1) > 0)
-        if isTargetEgg then
-            return held
+        if isEggTool(held) then
+            local heldName = getToolEggName(held) or held.Name
+            if (not preferredTool) or (held == preferredTool) or (eggName and heldName:lower() == tostring(eggName):lower()) then
+                return held
+            end
         end
-        -- Another tool (e.g., hatched Pet!) interrupted placement -> unequip it immediately
+        -- Another tool (e.g., hatched Pet or non-preferred tool) interrupted placement -> unequip it immediately
         pcall(function() humanoid:UnequipTools() end)
         task.wait(0.06)
     end
 
-    local eggTool = findEggTool(eggName)
+    local eggTool = preferredTool or collectEggTools()[1]
     if not eggTool then
         return nil
     end
@@ -1327,7 +1434,7 @@ local function ensureEggToolEquipped(char, humanoid, eggName)
     end
     if eggTool.Parent == char then
         -- Brief settle so server registers newly equipped tool before click/touch placement fires
-        task.wait(0.05)
+        task.wait(0.08)
         return eggTool
     end
     return nil
@@ -1464,11 +1571,12 @@ local function placeEggsStep(forceManual)
 
             local eggTool = ensureEggToolEquipped(char, humanoid, State.Config.SelectedEgg)
             if not eggTool then
-                setStatus("Telur habis di tas: " .. tostring(State.Config.SelectedEgg))
+                setStatus("Tidak ada egg di inventori (tas kosong)")
                 break
             end
 
-            setStatus(string.format("Menempatkan %s (%d/%d)...", tostring(State.Config.SelectedEgg), #currentEggs, maxTarget))
+            local activeEggLabel = getToolEggName(eggTool) or eggTool.Name or tostring(State.Config.SelectedEgg)
+            setStatus(string.format("Menempatkan %s (%d/%d)...", activeEggLabel, #currentEggs, maxTarget))
             local success = placeEggAtSlot(eggTool, targetSlot, eggFolder, canContinue)
             if success then
                 slotAttempts = {}
@@ -1815,7 +1923,7 @@ local function startAutoHatch()
                         end
                         -- Re-check egg count if placement was interrupted or an egg slot freed up
                         local targetCap = math.min(tonumber(State.Config.MaxEggs) or 3, getMaxEggsLimit())
-                        if State.Config.AutoPlaceEggs and #curAll < targetCap and findEggTool(State.Config.SelectedEgg) then
+                        if State.Config.AutoPlaceEggs and #curAll < targetCap and (findEggTool(State.Config.SelectedEgg) or #collectEggTools() > 0) then
                             placeEggsStep()
                         end
                         local minTime = math.huge
