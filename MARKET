@@ -68,7 +68,7 @@ local TradeBoothsData = DataFolder and safeRequire(DataFolder:FindFirstChild("Tr
 local TradeWorldData = DataFolder and safeRequire(DataFolder:FindFirstChild("TradeWorldData"))
 local PetRegistry = waitForRequire(DataFolder, "PetRegistry", 15)
 local PetList = (PetRegistry and PetRegistry.PetList) or {}
-local PetMutationRegistry = PetRegistry and safeRequire(PetRegistry:FindFirstChild("PetMutationRegistry"))
+local PetMutationRegistry = safeRequire(Modules and Modules:FindFirstChild("PetMutationRegistry"))
 local PetUtilities = safeRequire(Modules and Modules:FindFirstChild("PetServices") and Modules.PetServices:FindFirstChild("PetUtilities"))
 local SeedData = waitForRequire(DataFolder, "SeedData", 15) or {}
 local InventoryServiceEnums = safeRequire(DataFolder and DataFolder:FindFirstChild("EnumRegistry") and DataFolder.EnumRegistry:FindFirstChild("InventoryServiceEnums")) or {}
@@ -1924,6 +1924,14 @@ local CustomItemBtn = create("TextButton", {
 addCorner(CustomItemBtn, 6)
 addStroke(CustomItemBtn, THEME.Border, 1)
 
+CustomItemBtn.MouseButton1Click:Connect(function()
+    local name = CustomItemInput.Text:gsub("^%s+", ""):gsub("%s+$", "")
+    if name ~= "" then
+        ModalOverlay.Visible = false
+        if currentOnPicked then currentOnPicked(name, currentPickerCategory) end
+    end
+end)
+
 local ModalScroll = create("ScrollingFrame", {
     Position = UDim2.fromOffset(12, 132),
     Size = UDim2.new(1, -24, 1, -142),
@@ -1942,7 +1950,12 @@ ModalClose.MouseButton1Click:Connect(function()
     ModalOverlay.Visible = false
 end)
 
+local currentOnPicked = nil
+local currentPickerCategory = "Pet"
+
 local function openItemPickerModal(categoryFilter, onPicked)
+    currentOnPicked = onPicked
+    currentPickerCategory = categoryFilter or "Pet"
     ModalSearch.Text = ""
     CustomItemInput.Text = ""
     local seen = {}
@@ -2301,6 +2314,14 @@ local function buildAutoSellTab()
     })
     addCorner(pickItemBtn, 6)
     addStroke(pickItemBtn, THEME.AccentDim, 1)
+
+    pickItemBtn.MouseButton1Click:Connect(function()
+        openItemPickerModal(draftCategory, function(chosenName, chosenCat)
+            draftItemName = chosenName
+            draftCategory = chosenCat
+            pickItemBtn.Text = string.format("[%s] %s ▼", chosenCat == "Pet" and "PET" or (chosenCat == "Holdable" and "FRUIT" or "ALL"), chosenName)
+        end)
+    end)
 
     local wMinBox = makeSmallInput(formCard, "Berat Min (KG)", 8, 36, 86, "0")
     local wMaxBox = makeSmallInput(formCard, "Berat Max (KG)", 100, 36, 86, "9999")
