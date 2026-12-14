@@ -695,7 +695,7 @@ local function getGamePingMs()
     return ping
 end
 
---// Egg Placement Layout & Click/Touch Helpers (berbasis model "contoh" di PetEgg)
+--// Egg Placement Layout & Click/Touch Helpers (contoh egg di PetEgg atau fallback Can_Plant di live game)
 local EGG_SLOT_RADIUS = 2.5
 local EGG_CLICK_TIMEOUT = 4
 local EGG_MAX_ATTEMPTS_PER_SLOT = 3
@@ -707,39 +707,127 @@ local function getEggFolder(farm)
     if not important then return nil end
     local objectsPhysical = important:FindFirstChild("Objects_Physical")
     if not objectsPhysical then return nil end
-    return objectsPhysical:FindFirstChild("PetEgg")
+    local petEgg = objectsPhysical:FindFirstChild("PetEgg")
+    if petEgg and (petEgg:IsA("Folder") or petEgg:IsA("Model")) then
+        return petEgg
+    end
+    return objectsPhysical
 end
 
 local function isContohEgg(model)
     return model and model.Name:lower():find("contoh") ~= nil
 end
 
-local function getLayoutSlots(eggFolder)
+local function getCanPlantSlots(farm)
     local slots = {}
-    if not eggFolder then return slots end
-    for _, child in ipairs(eggFolder:GetChildren()) do
-        if child:IsA("Model") and isContohEgg(child) then
-            local okPos, pos = pcall(function()
-                return child:GetPivot().Position
-            end)
-            if okPos and pos then
-                table.insert(slots, pos)
+    if not farm then return slots end
+    local important = farm:FindFirstChild("Important")
+    local plantLocs = important and important:FindFirstChild("Plant_Locations")
+    if not plantLocs then return slots end
+
+    local spawnPt = farm:FindFirstChild("Spawn_Point")
+    local parts = {}
+    for _, child in ipairs(plantLocs:GetDescendants()) do
+        if child:IsA("BasePart") and child.Name == "Can_Plant" then
+            local dist = (spawnPt and spawnPt:IsA("BasePart"))
+                and (child.Position - spawnPt.Position).Magnitude
+                or (child.Position.X * child.Position.X + child.Position.Z * child.Position.Z)
+            table.insert(parts, { Part = child, Dist = dist })
+        end
+    end
+    table.sort(parts, function(a, b)
+        return a.Dist < b.Dist
+    end)
+
+    local STEP = 5.0
+    local MARGIN = 2.5
+    for _, entry in ipairs(parts) do
+        local part = entry.Part
+        local halfX = math.max(0, part.Size.X * 0.5 - MARGIN)
+        local halfZ = math.max(0, part.Size.Z * 0.5 - MARGIN)
+        local minCol = math.ceil((-halfX - 0.05) / STEP)
+        local maxCol = math.floor((halfX + 0.05) / STEP)
+        local minRow = math.ceil((-halfZ - 0.05) / STEP)
+        local maxRow = math.floor((halfZ + 0.05) / STEP)
+
+        local candidates = {}
+        for row = minRow, maxRow do
+            for col = minCol, maxCol do
+                local lx = col * STEP
+                local lz = row * STEP
+                if math.abs(lx) <= halfX + 0.05 and math.abs(lz) <= halfZ + 0.05 then
+                    table.insert(candidates, {
+                        lx = lx,
+                        lz = lz,
+                        manhattan = math.abs(col) + math.abs(row),
+                        distSq = col * col + row * row,
+                    })
+                end
+            end
+        end
+        table.sort(candidates, function(a, b)
+            if a.manhattan ~= b.manhattan then return a.manhattan < b.manhattan end
+            return a.distSq < b.distSq
+        end)
+
+        local rayParams = RaycastParams.new()
+        rayParams.FilterType = Enum.RaycastFilterType.Include
+        rayParams.FilterDescendantsInstances = { part }
+        for _, pt in ipairs(candidates) do
+            local worldPos = (part.CFrame * CFrame.new(pt.lx, 0, pt.lz)).Position
+            local topY = math.max(part.Position.Y, worldPos.Y) + (part.Size.Y * 0.5) + 20
+            local res = workspace:Raycast(Vector3.new(worldPos.X, topY, worldPos.Z), Vector3.new(0, -(part.Size.Y + 40), 0), rayParams)
+            if res and res.Instance == part then
+                table.insert(slots, res.Position)
             end
         end
     end
     return slots
 end
 
-local function getPlacedPositions(eggFolder)
+local function getLayoutSlots(eggFolder, farm)
+    local slots = {}
+    if eggFolder then
+        for _, child in ipairs(eggFolder:GetChildren()) do
+            if child:IsA("Model") and isContohEgg(child) then
+                local okPos, pos = pcall(function()
+                    return child:GetPivot().Position
+                end)
+                if okPos and pos then
+                    table.insert(slots, pos)
+                end
+            end
+        end
+    end
+    if #slots == 0 and farm then
+        slots = getCanPlantSlots(farm)
+    end
+    return slots
+end
+
+local function getPlacedPositions(eggFolder, farm)
     local placed = {}
-    if not eggFolder then return placed end
-    for _, child in ipairs(eggFolder:GetChildren()) do
-        if child:IsA("Model") and not isContohEgg(child) then
+    local seen = {}
+    if farm then
+        for _, eggModel in ipairs(getMyPlacedEggs(farm)) do
             local okPos, pos = pcall(function()
-                return child:GetPivot().Position
+                return eggModel:GetPivot().Position
             end)
             if okPos and pos then
+                seen[eggModel] = true
                 table.insert(placed, pos)
+            end
+        end
+    end
+    if eggFolder then
+        for _, child in ipairs(eggFolder:GetChildren()) do
+            if not seen[child] and child:IsA("Model") and not isContohEgg(child) then
+                local okPos, pos = pcall(function()
+                    return child:GetPivot().Position
+                end)
+                if okPos and pos then
+                    table.insert(placed, pos)
+                end
             end
         end
     end
@@ -748,7 +836,7 @@ end
 
 local function isSlotFree(slotPos, placedPositions)
     for _, pos in ipairs(placedPositions) do
-        if (pos - slotPos).Magnitude < EGG_SLOT_RADIUS then
+        if (Vector2.new(pos.X, pos.Z) - Vector2.new(slotPos.X, slotPos.Z)).Magnitude < EGG_SLOT_RADIUS then
             return false
         end
     end
@@ -759,7 +847,15 @@ local function slotKey(slotPos)
     return math.floor(slotPos.X) .. "," .. math.floor(slotPos.Z)
 end
 
-local function clickWorldPosition(worldPos)
+local MainFrame
+local function isScreenPointInsideMainFrame(sx, sy)
+    if not MainFrame or not MainFrame.Visible then return false end
+    local ap = MainFrame.AbsolutePosition
+    local as = MainFrame.AbsoluteSize
+    return sx >= ap.X and sx <= (ap.X + as.X) and sy >= ap.Y and sy <= (ap.Y + as.Y)
+end
+
+local function clickWorldPosition(worldPos, attemptIndex)
     local camera = workspace.CurrentCamera
     if not camera then return false end
 
@@ -785,13 +881,21 @@ local function clickWorldPosition(worldPos)
         return false
     end
 
+    local hidMainFrame = false
+    if isScreenPointInsideMainFrame(screenPos.X, screenPos.Y) then
+        MainFrame.Visible = false
+        hidMainFrame = true
+        RunService.RenderStepped:Wait()
+    end
+
     pcall(function()
         UserInputService.MouseBehavior = Enum.MouseBehavior.Default
     end)
-    task.wait(0.15)
+    task.wait(0.12)
 
     local okClick = false
-    if UserInputService.TouchEnabled and not UserInputService.MouseEnabled then
+    local useTouch = UserInputService.TouchEnabled and not UserInputService.MouseEnabled and ((attemptIndex or 1) % 2 == 1)
+    if useTouch then
         okClick = pcall(function()
             VirtualInputManager:SendTouchEvent(1, 0, screenPos.X, screenPos.Y)
             task.wait(0.1)
@@ -807,6 +911,9 @@ local function clickWorldPosition(worldPos)
         end)
     end
 
+    if hidMainFrame and MainFrame then
+        MainFrame.Visible = State.Open
+    end
     if adjustedCamera then
         task.wait(0.05)
         camera.CameraType = prevCamType
@@ -1368,15 +1475,15 @@ local function ensureEggToolEquipped(char, humanoid, eggName)
     return nil
 end
 
--- Egg placement berbasis slot model "contoh" di PetEgg + klik/touch target (memakai findEggTool & ensureEggToolEquipped asli)
-local function placeEggAtSlot(tool, slotPos, eggFolder, canContinue)
+-- Egg placement berbasis slot model "contoh" / Can_Plant + klik/touch target (memakai findEggTool & ensureEggToolEquipped asli)
+local function placeEggAtSlot(tool, slotPos, eggFolder, farm, canContinue, attemptIndex)
     local character = LocalPlayer.Character
     local humanoid = character and character:FindFirstChildOfClass("Humanoid")
     if not humanoid or humanoid.Health <= 0 then return false end
 
     local function eggPlacedAtSlot()
-        for _, pos in ipairs(getPlacedPositions(eggFolder)) do
-            if (pos - slotPos).Magnitude < EGG_SLOT_RADIUS then
+        for _, pos in ipairs(getPlacedPositions(eggFolder, farm)) do
+            if (Vector2.new(pos.X, pos.Z) - Vector2.new(slotPos.X, slotPos.Z)).Magnitude < EGG_SLOT_RADIUS then
                 return true
             end
         end
@@ -1394,7 +1501,7 @@ local function placeEggAtSlot(tool, slotPos, eggFolder, canContinue)
         return eggPlacedAtSlot()
     end
 
-    local clicked = clickWorldPosition(slotPos)
+    local clicked = clickWorldPosition(slotPos, attemptIndex)
     if not clicked then
         pcall(function() humanoid:UnequipTools() end)
         return false
@@ -1448,10 +1555,6 @@ local function placeEggsStep(forceManual)
         end
 
         local eggFolder = getEggFolder(farm)
-        if not eggFolder then
-            setStatus("Folder PetEgg tidak ditemukan di farm")
-            return
-        end
 
         local farmLimit = getMaxEggsLimit()
         local desired = tonumber(State.Config.MaxEggs) or 3
@@ -1465,9 +1568,9 @@ local function placeEggsStep(forceManual)
             return
         end
 
-        local slots = getLayoutSlots(eggFolder)
+        local slots = getLayoutSlots(eggFolder, farm)
         if #slots == 0 then
-            setStatus("Model 'contoh egg' tidak ditemukan di PetEgg (layout kosong)")
+            setStatus("Slot penempatan telur (contoh egg / Can_Plant) tidak ditemukan di farm")
             return
         end
 
@@ -1491,15 +1594,18 @@ local function placeEggsStep(forceManual)
                 break
             end
 
-            local placedPositions = getPlacedPositions(eggFolder)
+            local placedPositions = getPlacedPositions(eggFolder, farm)
             local targetSlot = nil
+            local targetAttempt = 1
             local anyFree = false
             for _, slot in ipairs(slots) do
                 if isSlotFree(slot, placedPositions) then
                     anyFree = true
                     local key = slotKey(slot)
-                    if (slotAttempts[key] or 0) < EGG_MAX_ATTEMPTS_PER_SLOT then
+                    local att = slotAttempts[key] or 0
+                    if att < EGG_MAX_ATTEMPTS_PER_SLOT then
                         targetSlot = slot
+                        targetAttempt = att + 1
                         break
                     end
                 end
@@ -1509,13 +1615,13 @@ local function placeEggsStep(forceManual)
                 if anyFree then
                     setStatus("Slot terlihat tapi gagal diklik (kamera/jarak). Arahkan kamera ke plot.")
                 else
-                    setStatus("Semua slot susunan contoh egg sudah terisi.")
+                    setStatus("Semua slot telur sudah terisi.")
                 end
                 break
             end
 
             setStatus(string.format("Memasang %s (%d/%d)...", State.Config.SelectedEgg, #currentEggs, maxTarget))
-            local success = placeEggAtSlot(eggTool, targetSlot, eggFolder, canContinue)
+            local success = placeEggAtSlot(eggTool, targetSlot, eggFolder, farm, canContinue, targetAttempt)
             if success then
                 slotAttempts = {}
             else
@@ -2088,7 +2194,7 @@ addStroke(StatusDot, Color3.fromRGB(15, 15, 20), 1.5, 0)
 
 --// Main Hub Panel
 local HUB_W, HUB_H = 620, 430
-local MainFrame = create("Frame", {
+MainFrame = create("Frame", {
     Name = "MainHub",
     Size = UDim2.fromOffset(HUB_W, HUB_H),
     Position = UDim2.new(0.5, -HUB_W / 2, 0.52, -HUB_H / 2),
