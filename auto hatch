@@ -905,36 +905,53 @@ local function setAutoPlaceStatus(text)
 end
 
 local function tryOnePlacement()
-    if not GetFarmAsync then
-        setAutoPlaceStatus("GetFarmAsync module tidak tersedia")
-        return
+    warn("[R-HUB] tryOnePlacement: starting...")
+
+    local farm = nil
+
+    -- Coba GetFarmAsync dulu (baru), fallback ke getFarmRoot() (lama, sudah teruji)
+    if GetFarmAsync then
+        local ok, res = pcall(function() return GetFarmAsync(LocalPlayer) end)
+        if ok and res then
+            farm = res
+        end
+    end
+    if not farm then
+        farm = getFarmRoot()
     end
 
-    local farm = GetFarmAsync(LocalPlayer)
     if not farm then
+        warn("[R-HUB] tryOnePlacement: farm not found")
         setAutoPlaceStatus("Farm belum ditemukan, menunggu...")
         return
     end
+    warn("[R-HUB] tryOnePlacement: farm found: " .. tostring(farm.Name))
 
     local eggFolder = getEggFolder(farm)
     if not eggFolder then
+        warn("[R-HUB] tryOnePlacement: eggFolder not found")
         setAutoPlaceStatus("Folder PetEgg tidak ditemukan di farm")
         return
     end
+    warn("[R-HUB] tryOnePlacement: eggFolder found")
 
     local tools = collectEggTools()
     if #tools == 0 then
+        warn("[R-HUB] tryOnePlacement: no egg tools found")
         setAutoPlaceStatus("Tidak ada egg di inventory. Selesai.")
         AutoPlaceRunning = false
         return
     end
+    warn("[R-HUB] tryOnePlacement: " .. #tools .. " egg tools found")
 
     local slots = getLayoutSlots(eggFolder)
     if #slots == 0 then
+        warn("[R-HUB] tryOnePlacement: no layout slots found")
         setAutoPlaceStatus("Model 'contoh egg' tidak ditemukan (layout kosong)")
         AutoPlaceRunning = false
         return
     end
+    warn("[R-HUB] tryOnePlacement: " .. #slots .. " layout slots found")
 
     local placedPositions = getPlacedPositions(eggFolder)
 
@@ -976,10 +993,11 @@ end
 
 -- Wrapper agar kompatibel dengan pemanggilan placeEggsStep() yang sudah ada
 local function placeEggsStep(forceManual)
+    warn("[R-HUB] placeEggsStep called, forceManual=" .. tostring(forceManual) .. ", AutoPlaceEggs=" .. tostring(State.Config.AutoPlaceEggs))
+    -- forceManual=true: dipakai tombol "Place Egg Now" / "Place Now" di UI
+    -- forceManual=nil/false: dipakai dari main auto hatch loop (berdasarkan State.Config.AutoPlaceEggs)
     if not forceManual and not State.Config.AutoPlaceEggs then
-        return
-    end
-    if not AutoPlaceRunning and not forceManual then
+        warn("[R-HUB] placeEggsStep: skipping because AutoPlaceEggs is false")
         return
     end
     local ok, err = pcall(tryOnePlacement)
