@@ -843,20 +843,43 @@ local function drawRaycastDebug(origin, hitPos, hitNormal)
     task.delay((State.Config.RaycastSurface.DebugPartLifetime or 5), function() n:Destroy() end)
 end
 
--- Raycast ke bawah dari titik tinggi untuk mendeteksi permukaan target.
+-- Kumpulkan semua BasePart bernama "Can_Plant" yang menjadi milik farm tertentu.
+-- Digunakan sebagai filter Raycast agar tidak mengenai Can_Plant milik pemain lain.
+local function getOwnedCanPlantParts(farm)
+    local parts = {}
+    if not farm or not isFarmOwned(farm) then return parts end
+    local important = farm:FindFirstChild("Important")
+    local plantLocs = important and important:FindFirstChild("Plant_Locations")
+    if not plantLocs then return parts end
+    for _, child in ipairs(plantLocs:GetDescendants()) do
+        if child:IsA("BasePart") and child.Name == "Can_Plant" then
+            table.insert(parts, child)
+        end
+    end
+    return parts
+end
+
+-- Periksa apakah worldPos (X,Z) berada di dalam bounds permukaan part (dengan margin kecil).
+local function isPointWithinPartBounds(part, worldPos)
+    if not part or not part:IsA("BasePart") then return false end
+    local localPos = part.CFrame:PointToObjectSpace(worldPos)
+    local halfSize = part.Size / 2
+    local margin = 0.2
+    return math.abs(localPos.X) <= halfSize.X + margin
+        and math.abs(localPos.Z) <= halfSize.Z + margin
+end
+
+-- Raycast ke bawah dari ketinggian tetap (500 studs) untuk mendeteksi permukaan target.
 -- worldX, worldZ: titik target di sumbu X dan Z
--- targetY: estimasi ketinggian target (referensi titik awal Raycast)
--- maxDistance: jarak maksimum Raycast (default 200 studs dari config)
--- filterInstances: daftar instance yang di-include dalam Raycast
+-- filterInstances: daftar BasePart yang di-include dalam Raycast
 -- Mengembalikan {Position, Normal, Material, Instance, Distance} atau nil
-local function raycastDownwardToSurface(worldX, worldZ, targetY, maxDistance, filterInstances)
+local function raycastDownwardToSurface(worldX, worldZ, filterInstances)
     local rcfg = State.Config.RaycastSurface
     if not rcfg or not rcfg.Enabled then
         return nil
     end
-    local dist = tonumber(maxDistance) or rcfg.MaxDistance or 200
-    local offset = rcfg.StartHeightOffset or 60
-    local startY = (targetY or 0) + offset + dist * 0.5
+    local dist = tonumber(rcfg.MaxDistance) or 600
+    local startY = 500
     local origin = Vector3.new(worldX, startY, worldZ)
     local direction = Vector3.new(0, -dist, 0)
 
@@ -887,10 +910,13 @@ local function snapWorldPosToCanPlant(part, worldX, worldZ, approxY)
     if not part or not part:IsDescendantOf(workspace) or part.Name ~= "Can_Plant" then
         return nil
     end
-    -- Raycast extended ke bawah (hingga 200 studs) untuk mendeteksi Can_Plant
-    -- bahkan ketika karakter berada di ketinggian jauh di atas target (Y=100 vs Y=10)
-    local surface = raycastDownwardToSurface(worldX, worldZ, approxY or part.Position.Y, nil, { part })
+    -- Raycast dari ketinggian tetap (500 studs) ke bawah, difilter hanya pada part ini
+    local surface = raycastDownwardToSurface(worldX, worldZ, { part })
     if surface and surface.Instance == part and surface.Instance.Name == "Can_Plant" then
+        -- Validasi bahwa titik hit berada di dalam bounds X,Z part (hindari touch di luar area)
+        if not isPointWithinPartBounds(part, surface.Position) then
+            return nil
+        end
         return makeCanPlantHitCFrame(surface.Position)
     end
     return nil
@@ -900,15 +926,29 @@ local function isPointOnOwnedCanPlant(farm, worldPos)
     if not farm or not isFarmOwned(farm) then
         return false, nil
     end
-    local important = farm:FindFirstChild("Important")
-    local plantLocs = important and important:FindFirstChild("Plant_Locations")
-    if not plantLocs then
+    -- Kumpulkan semua Can_Plant part dari farm milik pemain ini
+    local canPlantParts = getOwnedCanPlantParts(farm)
+    if #canPlantParts == 0 then
         return false, nil
     end
-    -- Raycast extended ke bawah (hingga 200 studs) untuk mendeteksi Can_Plant
-    -- bahkan ketika karakter berada di ketinggian jauh di atas target (Y=100 vs Y=10)
-    local surface = raycastDownwardToSurface(worldPos.X, worldPos.Z, worldPos.Y, nil, { plantLocs })
+    -- Raycast dari ketinggian tetap, difilter hanya pada Can_Plant milik farm owned
+    local surface = raycastDownwardToSurface(worldPos.X, worldPos.Z, canPlantParts)
     if surface and surface.Instance and surface.Instance:IsA("BasePart") and surface.Instance.Name == "Can_Plant" then
+        -- Validasi bahwa hit instance adalah salah satu Can_Plant milik farm ini
+        local isOwnedPart = false
+        for _, p in ipairs(canPlantParts) do
+            if surface.Instance == p then
+                isOwnedPart = true
+                break
+            end
+        end
+        if not isOwnedPart then
+            return false, nil
+        end
+        -- Validasi bounds X,Z (hindari touch di luar area Can_Plant)
+        if not isPointWithinPartBounds(surface.Instance, surface.Position) then
+            return false, nil
+        end
         return true, makeCanPlantHitCFrame(surface.Position)
     end
     return false, nil
