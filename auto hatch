@@ -695,11 +695,12 @@ local function getGamePingMs()
     return ping
 end
 
---// Egg Placement Layout & Click/Touch Helpers (contoh egg di PetEgg atau fallback Can_Plant di live game)
+--// Egg Placement Layout & InputGateway/Click Helpers (meniru mouse.Hit asli: 1 stud di atas Can_Plant, LookVector ke bawah)
 local EGG_SLOT_RADIUS = 2.5
-local EGG_CLICK_TIMEOUT = 4
+local EGG_CLEARANCE_RADIUS = 4.5
+local EGG_CLICK_TIMEOUT = 2.0
 local EGG_MAX_ATTEMPTS_PER_SLOT = 3
-local EGG_PLACE_COOLDOWN = 0.8
+local EGG_PLACE_COOLDOWN = 0.1
 
 local function getEggFolder(farm)
     if not farm then return nil end
@@ -716,6 +717,38 @@ end
 
 local function isContohEgg(model)
     return model and model.Name:lower():find("contoh") ~= nil
+end
+
+local function makeCanPlantHitCFrame(pos, hitNormal)
+    local normal = (hitNormal and hitNormal.Magnitude > 0.001) and hitNormal.Unit or Vector3.new(0, 1, 0)
+    -- Origin 1 stud di atas permukaan Can_Plant, LookVector mengarah ke bawah menembus permukaan (meniru mouse.Hit InputGateway.Client)
+    local origin = pos + normal * 1.0
+    local look = -normal
+    local up = Vector3.new(0, 0, -1)
+    if math.abs(look:Dot(up)) > 0.99 then
+        up = Vector3.new(0, 1, 0)
+    end
+    return CFrame.lookAt(origin, origin + look, up)
+end
+
+local function isPointOnOwnedCanPlant(farm, worldPos)
+    if not farm or not isFarmOwned(farm) then
+        return false, nil, nil, nil
+    end
+    local important = farm:FindFirstChild("Important")
+    local plantLocs = important and important:FindFirstChild("Plant_Locations")
+    if not plantLocs then
+        return false, nil, nil, nil
+    end
+    local rayParams = RaycastParams.new()
+    rayParams.FilterType = Enum.RaycastFilterType.Include
+    rayParams.FilterDescendantsInstances = { plantLocs }
+    local origin = Vector3.new(worldPos.X, worldPos.Y + 20, worldPos.Z)
+    local result = workspace:Raycast(origin, Vector3.new(0, -40, 0), rayParams)
+    if result and result.Instance and result.Instance:IsA("BasePart") and result.Instance.Name == "Can_Plant" then
+        return true, makeCanPlantHitCFrame(result.Position, result.Normal), result.Position, result.Normal
+    end
+    return false, nil, nil, nil
 end
 
 local function getCanPlantSlots(farm)
@@ -778,7 +811,11 @@ local function getCanPlantSlots(farm)
             local topY = math.max(part.Position.Y, worldPos.Y) + (part.Size.Y * 0.5) + 20
             local res = workspace:Raycast(Vector3.new(worldPos.X, topY, worldPos.Z), Vector3.new(0, -(part.Size.Y + 40), 0), rayParams)
             if res and res.Instance == part then
-                table.insert(slots, res.Position)
+                table.insert(slots, {
+                    Pos = res.Position,
+                    Normal = res.Normal,
+                    HitCF = makeCanPlantHitCFrame(res.Position, res.Normal),
+                })
             end
         end
     end
@@ -794,7 +831,12 @@ local function getLayoutSlots(eggFolder, farm)
                     return child:GetPivot().Position
                 end)
                 if okPos and pos then
-                    table.insert(slots, pos)
+                    local onPlant, hitCF, snapPos, snapNormal = isPointOnOwnedCanPlant(farm, pos)
+                    if onPlant and hitCF then
+                        table.insert(slots, { Pos = snapPos, Normal = snapNormal, HitCF = hitCF })
+                    else
+                        table.insert(slots, { Pos = pos, Normal = Vector3.new(0, 1, 0), HitCF = makeCanPlantHitCFrame(pos, Vector3.new(0, 1, 0)) })
+                    end
                 end
             end
         end
@@ -836,11 +878,42 @@ end
 
 local function isSlotFree(slotPos, placedPositions)
     for _, pos in ipairs(placedPositions) do
-        if (Vector2.new(pos.X, pos.Z) - Vector2.new(slotPos.X, slotPos.Z)).Magnitude < EGG_SLOT_RADIUS then
+        if (Vector2.new(pos.X, pos.Z) - Vector2.new(slotPos.X, slotPos.Z)).Magnitude < EGG_CLEARANCE_RADIUS then
             return false
         end
     end
     return true
+end
+
+local function hasPlantObstruction(worldPos, farm)
+    if not farm then return false end
+    local includeList = {}
+    local important = farm:FindFirstChild("Important")
+    if important then
+        for _, folderName in ipairs({ "Objects_Physical", "Plants_Physical", "Cosmetic_Physical" }) do
+            local folder = important:FindFirstChild(folderName)
+            if folder then
+                table.insert(includeList, folder)
+            end
+        end
+    end
+    if #includeList == 0 then return false end
+
+    local rayParams = RaycastParams.new()
+    rayParams.FilterType = Enum.RaycastFilterType.Include
+    rayParams.FilterDescendantsInstances = includeList
+    if workspace:Raycast(worldPos + Vector3.new(0, 20, 0), Vector3.new(0, -19.8, 0), rayParams) then
+        return true
+    end
+
+    local boxParams = OverlapParams.new()
+    boxParams.FilterType = Enum.RaycastFilterType.Include
+    boxParams.FilterDescendantsInstances = includeList
+    boxParams.MaxParts = 1
+    if #workspace:GetPartBoundsInBox(CFrame.new(worldPos + Vector3.new(0, 2.0, 0)), Vector3.new(3.4, 3.6, 3.4), boxParams) > 0 then
+        return true
+    end
+    return false
 end
 
 local function slotKey(slotPos)
@@ -1475,8 +1548,9 @@ local function ensureEggToolEquipped(char, humanoid, eggName)
     return nil
 end
 
--- Egg placement berbasis slot model "contoh" / Can_Plant + klik/touch target (memakai findEggTool & ensureEggToolEquipped asli)
-local function placeEggAtSlot(tool, slotPos, eggFolder, farm, canContinue, attemptIndex)
+-- Egg placement memakai format mouse.Hit (1 stud di atas Can_Plant, LookVector ke bawah) lewat InputGateway.Activation + fallback klik/touch
+local function placeEggAtSlot(tool, slotInfo, eggFolder, farm, canContinue, attemptIndex)
+    local slotPos = slotInfo.Pos
     local character = LocalPlayer.Character
     local humanoid = character and character:FindFirstChildOfClass("Humanoid")
     if not humanoid or humanoid.Health <= 0 then return false end
@@ -1501,16 +1575,35 @@ local function placeEggAtSlot(tool, slotPos, eggFolder, farm, canContinue, attem
         return eggPlacedAtSlot()
     end
 
-    local clicked = clickWorldPosition(slotPos, attemptIndex)
-    if not clicked then
-        pcall(function() humanoid:UnequipTools() end)
-        return false
+    local playerScripts = LocalPlayer:FindFirstChild("PlayerScripts")
+    local inputGateway = (character and character:FindFirstChild("InputGateway"))
+        or (playerScripts and playerScripts:FindFirstChild("InputGateway"))
+    local activationRE = inputGateway and inputGateway:FindFirstChild("Activation")
+
+    local validOnPlant, verifiedCF = isPointOnOwnedCanPlant(farm, slotPos)
+    local hitCF = (validOnPlant and verifiedCF) or slotInfo.HitCF or makeCanPlantHitCFrame(slotPos, slotInfo.Normal)
+
+    local fired = false
+    if activationRE and (attemptIndex or 1) <= 2 then
+        fired = pcall(function()
+            activationRE:FireServer(true, hitCF)
+            RunService.Heartbeat:Wait()
+            activationRE:FireServer(false, hitCF)
+        end)
+    end
+
+    if not fired then
+        local clicked = clickWorldPosition(slotPos, attemptIndex)
+        if not clicked then
+            pcall(function() humanoid:UnequipTools() end)
+            return false
+        end
     end
 
     local deadline = os.clock() + EGG_CLICK_TIMEOUT
     while os.clock() < deadline do
         if canContinue and not canContinue() then break end
-        task.wait(0.1)
+        task.wait(0.08)
         if eggPlacedAtSlot() then return true end
     end
     return false
@@ -1598,22 +1691,39 @@ local function placeEggsStep(forceManual)
             local targetSlot = nil
             local targetAttempt = 1
             local anyFree = false
-            for _, slot in ipairs(slots) do
-                if isSlotFree(slot, placedPositions) then
+
+            -- Pass 1: pilih slot kosong yang bebas dari tanaman/objek
+            for _, slotInfo in ipairs(slots) do
+                if isSlotFree(slotInfo.Pos, placedPositions) then
                     anyFree = true
-                    local key = slotKey(slot)
+                    local key = slotKey(slotInfo.Pos)
                     local att = slotAttempts[key] or 0
-                    if att < EGG_MAX_ATTEMPTS_PER_SLOT then
-                        targetSlot = slot
+                    if att < EGG_MAX_ATTEMPTS_PER_SLOT and not hasPlantObstruction(slotInfo.Pos, farm) then
+                        targetSlot = slotInfo
                         targetAttempt = att + 1
                         break
                     end
                 end
             end
 
+            -- Pass 2: jika semua slot bersih terpakai, coba slot kosong lainnya
+            if not targetSlot and anyFree then
+                for _, slotInfo in ipairs(slots) do
+                    if isSlotFree(slotInfo.Pos, placedPositions) then
+                        local key = slotKey(slotInfo.Pos)
+                        local att = slotAttempts[key] or 0
+                        if att < EGG_MAX_ATTEMPTS_PER_SLOT then
+                            targetSlot = slotInfo
+                            targetAttempt = att + 1
+                            break
+                        end
+                    end
+                end
+            end
+
             if not targetSlot then
                 if anyFree then
-                    setStatus("Slot terlihat tapi gagal diklik (kamera/jarak). Arahkan kamera ke plot.")
+                    setStatus("Semua slot terhalang / gagal dipasang.")
                 else
                     setStatus("Semua slot telur sudah terisi.")
                 end
@@ -1625,7 +1735,7 @@ local function placeEggsStep(forceManual)
             if success then
                 slotAttempts = {}
             else
-                local key = slotKey(targetSlot)
+                local key = slotKey(targetSlot.Pos)
                 slotAttempts[key] = (slotAttempts[key] or 0) + 1
             end
 
