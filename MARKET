@@ -1924,14 +1924,6 @@ local CustomItemBtn = create("TextButton", {
 addCorner(CustomItemBtn, 6)
 addStroke(CustomItemBtn, THEME.Border, 1)
 
-CustomItemBtn.MouseButton1Click:Connect(function()
-    local name = CustomItemInput.Text:gsub("^%s+", ""):gsub("%s+$", "")
-    if name ~= "" then
-        ModalOverlay.Visible = false
-        if currentOnPicked then currentOnPicked(name, currentPickerCategory) end
-    end
-end)
-
 local ModalScroll = create("ScrollingFrame", {
     Position = UDim2.fromOffset(12, 132),
     Size = UDim2.new(1, -24, 1, -142),
@@ -1952,6 +1944,7 @@ end)
 
 local currentOnPicked = nil
 local currentPickerCategory = "Pet"
+local conn = nil
 
 local function openItemPickerModal(categoryFilter, onPicked)
     currentOnPicked = onPicked
@@ -1960,7 +1953,6 @@ local function openItemPickerModal(categoryFilter, onPicked)
     CustomItemInput.Text = ""
     local seen = {}
     local items = {}
-    local conn
 
     local function pushItem(rawName, cat, extraLabel)
         if not rawName or rawName == "" then return end
@@ -2314,14 +2306,6 @@ local function buildAutoSellTab()
     })
     addCorner(pickItemBtn, 6)
     addStroke(pickItemBtn, THEME.AccentDim, 1)
-
-    pickItemBtn.MouseButton1Click:Connect(function()
-        openItemPickerModal(draftCategory, function(chosenName, chosenCat)
-            draftItemName = chosenName
-            draftCategory = chosenCat
-            pickItemBtn.Text = string.format("[%s] %s ▼", chosenCat == "Pet" and "PET" or (chosenCat == "Holdable" and "FRUIT" or "ALL"), chosenName)
-        end)
-    end)
 
     local wMinBox = makeSmallInput(formCard, "Berat Min (KG)", 8, 36, 86, "0")
     local wMaxBox = makeSmallInput(formCard, "Berat Max (KG)", 100, 36, 86, "9999")
