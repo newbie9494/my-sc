@@ -1488,6 +1488,35 @@ local function makeDraggable(dragHandle, targetFrame, onClickWithoutDrag)
     end)
 end
 
+--// Helper: Small labeled input box (used by Auto Sell / Auto Buy forms)
+local function makeSmallInput(parent, labelText, x, y, width, defaultValue)
+    local lbl = create("TextLabel", {
+        Size = UDim2.fromOffset(width, 14),
+        Position = UDim2.fromOffset(x, y),
+        BackgroundTransparency = 1,
+        Font = Enum.Font.Gotham,
+        Text = labelText,
+        TextSize = 9,
+        TextColor3 = THEME.TextMuted,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        Parent = parent,
+    })
+    local box = create("TextBox", {
+        Size = UDim2.fromOffset(width, 20),
+        Position = UDim2.fromOffset(x, y + 14),
+        BackgroundColor3 = THEME.BgInput,
+        Font = Enum.Font.GothamBold,
+        Text = defaultValue or "0",
+        TextSize = 10,
+        TextColor3 = THEME.TextPrimary,
+        ClearTextOnFocus = false,
+        Parent = parent,
+    })
+    addCorner(box, 4)
+    addStroke(box, THEME.Border, 1)
+    return box
+end
+
 --// Build ScreenGui
 local ScreenGui = create("ScreenGui", {
     Name = UI_NAME,
