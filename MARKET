@@ -1947,6 +1947,7 @@ local function openItemPickerModal(categoryFilter, onPicked)
     CustomItemInput.Text = ""
     local seen = {}
     local items = {}
+    local conn
 
     local function pushItem(rawName, cat, extraLabel)
         if not rawName or rawName == "" then return end
@@ -2012,7 +2013,7 @@ local function openItemPickerModal(categoryFilter, onPicked)
 
     local function renderModal()
         for _, c in ipairs(ModalScroll:GetChildren()) do
-            if c:IsA("TextButton") then c:Destroy() end
+            if c:IsA("TextButton") or (c:IsA("TextLabel") and c.Name == "EmptyMsg") then c:Destroy() end
         end
         local q = string.lower(ModalSearch.Text or "")
         for idx, it in ipairs(items) do
@@ -2058,6 +2059,7 @@ local function openItemPickerModal(categoryFilter, onPicked)
     -- Tampilkan pesan jika daftar kosong
     if #items == 0 and ModalSearch.Text == "" then
         local emptyLabel = create("TextLabel", {
+            Name = "EmptyMsg",
             Size = UDim2.new(1, -24, 0, 60),
             Position = UDim2.fromOffset(12, 140),
             BackgroundTransparency = 1,
