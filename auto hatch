@@ -971,7 +971,7 @@ local function clickWorldPosition(worldPos, attemptIndex)
     if useTouch then
         okClick = pcall(function()
             VirtualInputManager:SendTouchEvent(1, 0, screenPos.X, screenPos.Y)
-            task.wait(0.1)
+            task.wait(0.05)
             VirtualInputManager:SendTouchEvent(1, 2, screenPos.X, screenPos.Y)
         end)
     end
@@ -1548,7 +1548,7 @@ local function ensureEggToolEquipped(char, humanoid, eggName)
     return nil
 end
 
--- Egg placement memakai format mouse.Hit (1 stud di atas Can_Plant, LookVector ke bawah) lewat InputGateway.Activation + fallback klik/touch
+-- Egg placement: PetEggService("CreateEgg", slotPos) + fallback InputGateway.Activation (mouse.Hit) & klik/touch
 local function placeEggAtSlot(tool, slotInfo, eggFolder, farm, canContinue, attemptIndex)
     local slotPos = slotInfo.Pos
     local character = LocalPlayer.Character
@@ -1556,9 +1556,29 @@ local function placeEggAtSlot(tool, slotInfo, eggFolder, farm, canContinue, atte
     if not humanoid or humanoid.Health <= 0 then return false end
 
     local function eggPlacedAtSlot()
-        for _, pos in ipairs(getPlacedPositions(eggFolder, farm)) do
-            if (Vector2.new(pos.X, pos.Z) - Vector2.new(slotPos.X, slotPos.Z)).Magnitude < EGG_SLOT_RADIUS then
-                return true
+        if farm then
+            for _, eggModel in ipairs(getMyPlacedEggs(farm)) do
+                local okPos, pos = pcall(function()
+                    return eggModel:GetPivot().Position
+                end)
+                if okPos and pos and (Vector2.new(pos.X, pos.Z) - Vector2.new(slotPos.X, slotPos.Z)).Magnitude < EGG_SLOT_RADIUS then
+                    return true
+                end
+            end
+        end
+        if eggFolder then
+            for _, child in ipairs(eggFolder:GetChildren()) do
+                if child:IsA("Model") and not isContohEgg(child) then
+                    local isEggModel = (child:GetAttribute("OBJECT_TYPE") == "PetEgg") or (child.Name:lower():find("egg") ~= nil)
+                    if isEggModel then
+                        local okPos, pos = pcall(function()
+                            return child:GetPivot().Position
+                        end)
+                        if okPos and pos and (Vector2.new(pos.X, pos.Z) - Vector2.new(slotPos.X, slotPos.Z)).Magnitude < EGG_SLOT_RADIUS then
+                            return true
+                        end
+                    end
+                end
             end
         end
         return false
@@ -1575,29 +1595,54 @@ local function placeEggAtSlot(tool, slotInfo, eggFolder, farm, canContinue, atte
         return eggPlacedAtSlot()
     end
 
-    local playerScripts = LocalPlayer:FindFirstChild("PlayerScripts")
-    local inputGateway = (character and character:FindFirstChild("InputGateway"))
-        or (playerScripts and playerScripts:FindFirstChild("InputGateway"))
-    local activationRE = inputGateway and inputGateway:FindFirstChild("Activation")
+    local attempt = attemptIndex or 1
+    local sent = false
 
-    local validOnPlant, verifiedCF = isPointOnOwnedCanPlant(farm, slotPos)
-    local hitCF = (validOnPlant and verifiedCF) or slotInfo.HitCF or makeCanPlantHitCFrame(slotPos, slotInfo.Normal)
-
-    local fired = false
-    if activationRE and (attemptIndex or 1) <= 2 then
-        fired = pcall(function()
-            activationRE:FireServer(true, hitCF)
-            RunService.Heartbeat:Wait()
-            activationRE:FireServer(false, hitCF)
+    -- Prioritas 1: PetEggService("CreateEgg", Vector3) yang dipakai Grow a Garden untuk menempatkan egg
+    if PetEggServiceRE and attempt <= 2 then
+        local okCreate = pcall(function()
+            PetEggServiceRE:FireServer("CreateEgg", slotPos)
         end)
+        if okCreate then
+            sent = true
+        end
     end
 
-    if not fired then
-        local clicked = clickWorldPosition(slotPos, attemptIndex)
-        if not clicked then
-            pcall(function() humanoid:UnequipTools() end)
-            return false
+    -- Prioritas 2 (percobaan 2 atau bila CreateEgg gagal): InputGateway.Activation (mouse.Hit 1 stud di atas Can_Plant) + Tool:Activate()
+    if (not sent) or attempt == 2 then
+        local playerScripts = LocalPlayer:FindFirstChild("PlayerScripts")
+        local inputGateway = (character and character:FindFirstChild("InputGateway"))
+            or (playerScripts and playerScripts:FindFirstChild("InputGateway"))
+        local activationRE = inputGateway and inputGateway:FindFirstChild("Activation")
+
+        local validOnPlant, verifiedCF = isPointOnOwnedCanPlant(farm, slotPos)
+        local hitCF = (validOnPlant and verifiedCF) or slotInfo.HitCF or makeCanPlantHitCFrame(slotPos, slotInfo.Normal)
+
+        if activationRE then
+            local okAct = pcall(function()
+                activationRE:FireServer(true, hitCF)
+                pcall(function() tool:Activate() end)
+                RunService.Heartbeat:Wait()
+                activationRE:FireServer(false, hitCF)
+            end)
+            if okAct then
+                sent = true
+            end
         end
+    end
+
+    -- Prioritas 3 (fallback akhir): simulasi klik/touch layar ke koordinat world slotPos
+    if (not sent) or attempt >= 3 then
+        local clicked = clickWorldPosition(slotPos, attempt)
+        if clicked then
+            pcall(function() tool:Activate() end)
+            sent = true
+        end
+    end
+
+    if not sent then
+        pcall(function() humanoid:UnequipTools() end)
+        return false
     end
 
     local deadline = os.clock() + EGG_CLICK_TIMEOUT
