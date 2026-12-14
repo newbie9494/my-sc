@@ -44,7 +44,17 @@ local function safeRequire(inst)
     return nil
 end
 
-local DataService = Modules and safeRequire(Modules:FindFirstChild("DataService"))
+-- Tunggu sampai modul tersedia lalu require (mirip AUTOHATCH.txt)
+local function waitForRequire(parent, name, timeout)
+    local child = parent and parent:WaitForChild(name, timeout or 15)
+    if child then
+        local ok, mod = pcall(require, child)
+        if ok then return mod end
+    end
+    return nil
+end
+
+local DataService = waitForRequire(Modules, "DataService", 15)
 local ReplicationReciever = Modules and safeRequire(Modules:FindFirstChild("ReplicationReciever"))
 local TeleportUIController = Modules and safeRequire(Modules:FindFirstChild("TeleportUIController"))
 local ItemNameFinder = Modules and safeRequire(Modules:FindFirstChild("ItemNameFinder"))
@@ -56,12 +66,11 @@ local TradeWorldController = safeRequire(TradeControllers and TradeControllers:F
 
 local TradeBoothsData = DataFolder and safeRequire(DataFolder:FindFirstChild("TradeBoothsData"))
 local TradeWorldData = DataFolder and safeRequire(DataFolder:FindFirstChild("TradeWorldData"))
-local PetRegistryModule = DataFolder and DataFolder:FindFirstChild("PetRegistry")
-local PetRegistry = safeRequire(PetRegistryModule)
+local PetRegistry = waitForRequire(DataFolder, "PetRegistry", 15)
 local PetList = (PetRegistry and PetRegistry.PetList) or {}
-local PetMutationRegistry = safeRequire(PetRegistryModule and PetRegistryModule:FindFirstChild("PetMutationRegistry"))
+local PetMutationRegistry = PetRegistry and safeRequire(PetRegistry:FindFirstChild("PetMutationRegistry"))
 local PetUtilities = safeRequire(Modules and Modules:FindFirstChild("PetServices") and Modules.PetServices:FindFirstChild("PetUtilities"))
-local SeedData = (DataFolder and safeRequire(DataFolder:FindFirstChild("SeedData"))) or {}
+local SeedData = waitForRequire(DataFolder, "SeedData", 15) or {}
 local InventoryServiceEnums = safeRequire(DataFolder and DataFolder:FindFirstChild("EnumRegistry") and DataFolder.EnumRegistry:FindFirstChild("InventoryServiceEnums")) or {}
 
 local TradeEvents = GameEvents and GameEvents:WaitForChild("TradeEvents", 10)
@@ -1819,7 +1828,7 @@ local ModalOverlay = create("TextButton", {
 })
 
 local ModalBox = create("Frame", {
-    Size = UDim2.fromOffset(420, 320),
+    Size = UDim2.fromOffset(420, 400),
     Position = UDim2.new(0.5, -210, 0.5, -160),
     BackgroundColor3 = THEME.BgMain,
     ZIndex = 31,
@@ -1871,8 +1880,21 @@ local ModalSearch = create("TextBox", {
 addCorner(ModalSearch, 6)
 addStroke(ModalSearch, THEME.Border, 1)
 
+
+local ManualLabel = create("TextLabel", {
+    Size = UDim2.new(1, -24, 0, 16),
+    Position = UDim2.fromOffset(12, 62),
+    BackgroundTransparency = 1,
+    Font = Enum.Font.GothamBold,
+    Text = "?? Masukkan Nama Manual:",
+    TextColor3 = THEME.TextSecondary,
+    TextSize = 10,
+    TextXAlignment = Enum.TextXAlignment.Left,
+    ZIndex = 32,
+    Parent = ModalBox,
+})
 local CustomItemInput = create("TextBox", {
-    Size = UDim2.new(1, -24, 0, 26),
+    Position = UDim2.fromOffset(12, 76),
     Position = UDim2.fromOffset(12, 68),
     BackgroundColor3 = THEME.BgInput,
     Font = Enum.Font.Gotham,
@@ -1890,12 +1912,12 @@ addStroke(CustomItemInput, THEME.Border, 1)
 
 local CustomItemBtn = create("TextButton", {
     Size = UDim2.new(0, 70, 0, 26),
-    Position = UDim2.new(1, -82, 0, 68),
-    BackgroundColor3 = THEME.BgCard,
+    Position = UDim2.new(1, -82, 0, 76),
+    BackgroundColor3 = THEME.Accent,
     Font = Enum.Font.GothamBold,
     Text = "Gunakan Custom",
     TextSize = 10,
-    TextColor3 = THEME.TextPrimary,
+    TextColor3 = THEME.TextDark,
     ZIndex = 32,
     Parent = ModalBox,
 })
@@ -1903,8 +1925,8 @@ addCorner(CustomItemBtn, 6)
 addStroke(CustomItemBtn, THEME.Border, 1)
 
 local ModalScroll = create("ScrollingFrame", {
-    Size = UDim2.new(1, -24, 1, -112),
-    Position = UDim2.fromOffset(12, 102),
+    Position = UDim2.fromOffset(12, 132),
+    Size = UDim2.new(1, -24, 1, -142),
     BackgroundTransparency = 1,
     BorderSizePixel = 0,
     ScrollBarThickness = 4,
@@ -1942,45 +1964,48 @@ local function openItemPickerModal(categoryFilter, onPicked)
         pushItem("ALL", "Any", " (Semua Item)")
     end
 
-    -- Count non-favorited items in player's bag
-    local bagCounts = {}
-    for _, it in ipairs(getAllInventoryItems(false)) do
-        local k = it.Type .. ":" .. it.RawName
-        bagCounts[k] = (bagCounts[k] or 0) + 1
-    end
-
-    if categoryFilter == "Pet" or categoryFilter == "Any" then
-        for pName in pairs(PetList) do
-            local cnt = bagCounts["Pet:" .. pName] or 0
-            pushItem(pName, "Pet", cnt > 0 and (" (Bag: x" .. cnt .. ")") or "")
-        end
-        for _, it in ipairs(getAllInventoryItems(true)) do
+    -- Ambil item langsung dari inventory pemain (sumber utama)
+    local allItems = getAllInventoryItems(false)
+    for _, it in ipairs(allItems) do
+        if categoryFilter == "Pet" or categoryFilter == "Any" then
             if it.Type == "Pet" then
-                local cnt = bagCounts["Pet:" .. it.RawName] or 0
-                pushItem(it.RawName, "Pet", cnt > 0 and (" (Bag: x" .. cnt .. ")") or "")
+                pushItem(it.RawName, "Pet", " (Bag: x1)")
             end
         end
-    end
-
-    if categoryFilter == "Holdable" or categoryFilter == "Any" then
-        for sName in pairs(SeedData) do
-            local cnt = bagCounts["Holdable:" .. sName] or 0
-            pushItem(sName, "Holdable", cnt > 0 and (" (Bag: x" .. cnt .. ")") or "")
-        end
-        for _, it in ipairs(getAllInventoryItems(true)) do
+        if categoryFilter == "Holdable" or categoryFilter == "Any" then
             if it.Type == "Holdable" then
-                local cnt = bagCounts["Holdable:" .. it.RawName] or 0
-                pushItem(it.RawName, "Holdable", cnt > 0 and (" (Bag: x" .. cnt .. ")") or "")
+                pushItem(it.RawName, "Holdable", " (Bag: x1)")
             end
         end
     end
 
+    -- Tambahkan dari PetList module game jika tersedia (untuk item yang mungkin belum di inventory)
+    if categoryFilter == "Pet" or categoryFilter == "Any" then
+        if PetList then
+            for pName in pairs(PetList) do
+                if not seen["Pet:" .. pName] then
+                    pushItem(pName, "Pet", " (Tidak di Inventory)")
+                end
+            end
+        end
+    end
+
+    -- Tambahkan dari SeedData module game jika tersedia
+    if categoryFilter == "Holdable" or categoryFilter == "Any" then
+        if SeedData then
+            for sName in pairs(SeedData) do
+                if not seen["Holdable:" .. sName] then
+                    pushItem(sName, "Holdable", " (Tidak di Inventory)")
+                end
+            end
+        end
+    end
+
+    -- Urutkan: item di inventory dulu, lalu module game, lalu nama alfabetis
     table.sort(items, function(a, b)
-        if a.Category == "Any" then return true end
-        if b.Category == "Any" then return false end
-        local ca = bagCounts[a.Category .. ":" .. a.Name] or 0
-        local cb = bagCounts[b.Category .. ":" .. b.Name] or 0
-        if (ca > 0) ~= (cb > 0) then return ca > 0 end
+        local aInBag = string.find(a.Label or "", "Bag:") ~= nil
+        local bInBag = string.find(b.Label or "", "Bag:") ~= nil
+        if aInBag ~= bInBag then return aInBag end
         if a.Category ~= b.Category then return a.Category < b.Category end
         return a.Name < b.Name
     end)
@@ -2016,15 +2041,35 @@ local function openItemPickerModal(categoryFilter, onPicked)
     end
 
     ModalTitle.Text = "Pilih Item (" .. tostring(categoryFilter) .. ")"
-    local conn
+    if conn then
+        conn:Disconnect()
+        conn = nil
+    end
     conn = ModalSearch:GetPropertyChangedSignal("Text"):Connect(function()
         if not ModalOverlay.Visible then
-            conn:Disconnect()
+            if conn then conn:Disconnect() end
+            conn = nil
             return
         end
         renderModal()
     end)
     renderModal()
+
+    -- Tampilkan pesan jika daftar kosong
+    if #items == 0 and ModalSearch.Text == "" then
+        local emptyLabel = create("TextLabel", {
+            Size = UDim2.new(1, -24, 0, 60),
+            Position = UDim2.fromOffset(12, 140),
+            BackgroundTransparency = 1,
+            Font = Enum.Font.Gotham,
+            Text = "Tidak ada item tersedia dari data game.\nKetik nama pet/buah di kotak di atas,\nkemudian klik tombol ""Gunakan Custom"".",
+            TextColor3 = THEME.TextMuted,
+            TextSize = 11,
+            TextXAlignment = Enum.TextXAlignment.Center,
+            ZIndex = 33,
+            Parent = ModalScroll,
+        })
+    end
 
     CustomItemBtn.MouseButton1Click:Connect(function()
         local customName = tostring(CustomItemInput.Text or ""):gsub("^%s+", ""):gsub("%s+$", "")
