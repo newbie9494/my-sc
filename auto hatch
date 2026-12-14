@@ -6,7 +6,7 @@
     Features:
     - Floating draggable "R" emblem button to open/close panel
     - R-HUB Dark + Gold UI with Sidebar (AUTO HATCH, PET BAG, MISC)
-    - Fast remote Egg Placement from afar (no walking/teleporting, customizable Plot Side, Pattern, PerRow, Spacing, Offset X/Z, PlaceDelay)
+    - Auto Egg Placement berbasis model layout "contoh" di PetEgg (klik/touch lokasi target)
     - Clean Text-Only Egg ESP ON/OFF (no background box, stable world-Y height 20% lower)
     - Smart Split-Phase Hatching:
       1) Hatch Team (Koi): hatches < TargetKG (sell) eggs while skipping >= TargetKG (keep/bronto) eggs
@@ -20,50 +20,12 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local CollectionService = game:GetService("CollectionService")
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
+local VirtualInputManager = game:GetService("VirtualInputManager")
 local HttpService = game:GetService("HttpService")
 local TeleportService = game:GetService("TeleportService")
 local GuiService = game:GetService("GuiService")
 local RunService = game:GetService("RunService")
 local StatsService = game:GetService("Stats")
-
--- AutoPlaceEggs services (with pcall safety)
-local VirtualInputManager = nil
-pcall(function()
-    VirtualInputManager = game:GetService("VirtualInputManager")
-end)
-
-local GetFarmAsync = nil
-pcall(function()
-    GetFarmAsync = require(ReplicatedStorage.Modules.GetFarmAsync)
-end)
-
-local PetEggData = {}
-local okEggData = pcall(function()
-    PetEggData = require(ReplicatedStorage.Data.PetEggData)
-end)
-if okEggData and type(PetEggData) == "table" then
-    for eggName in pairs(PetEggData) do
-        -- ensure EGG_NAMES is populated below
-    end
-end
-
--- AutoPlaceEggs config & state
-local EGG_NAMES = {}
-if okEggData and type(PetEggData) == "table" then
-    for eggName in pairs(PetEggData) do
-        EGG_NAMES[eggName] = true
-    end
-end
-
-local AutoPlaceEggs = {
-    TOGGLE_KEY = Enum.KeyCode.P,
-    PLACE_COOLDOWN = 0.8,
-    SLOT_RADIUS = 2.5,
-    CLICK_TIMEOUT = 4,
-    MAX_ATTEMPTS_PER_SLOT = 3,
-}
-local AutoPlaceRunning = false
-local AutoPlaceSlotAttempts = {}
 
 local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
@@ -75,6 +37,10 @@ local GameEvents = ReplicatedStorage:WaitForChild("GameEvents")
 
 local DataService = require(Modules:WaitForChild("DataService"))
 local GetFarm = require(Modules:WaitForChild("GetFarm"))
+local GetFarmAsync = require(Modules:WaitForChild("GetFarmAsync"))
+local okPetEggData, PetEggData = pcall(function()
+    return require(DataFolder:WaitForChild("PetEggData"))
+end)
 local PetRegistry = require(DataFolder:WaitForChild("PetRegistry"))
 local PetEggs = PetRegistry.PetEggs
 local PetList = PetRegistry.PetList
@@ -183,17 +149,6 @@ local State = {
         AutoFavoriteUnlisted = true,
         CheckInterval = 1.0,
         BrontoHoldSeconds = 0.4,
-        -- Configurable egg placement layout (13-egg 1-3-5-3-1 Diamond centered on Left Can_Plant)
-        EggLayout = {
-            PlotSide = "Left", -- "Left" | "Right" | "Both"
-            Pattern = "Diamond", -- "Diamond" (1-3-5-3-1) | "CenterGrid" | "StraightLine"
-            PerRow = 5,
-            Spacing = 5.0, -- 5.0 studs center-to-center (4x4 PetEgg hitbox + 1 stud gap, avoids "Too close to another Egg!")
-            OffsetX = 0,
-            OffsetZ = 2.0, -- exact local Z center on Can_Plant matching Studio contoh egg
-            PlaceDelay = 0.06, -- seconds between placement calls (> 0.05s InputGateway debounce)
-            LayoutPresetVersion = 4,
-        },
         -- MISC Features
         AutoRejoin = false,
         WebhookEnabled = false,
@@ -215,16 +170,6 @@ local State = {
 }
 
 --// Load / Save Config
-local function mergeTableDefaults(dst, src)
-    for k, v in pairs(src) do
-        if type(v) == "table" and type(dst[k]) == "table" then
-            mergeTableDefaults(dst[k], v)
-        elseif dst[k] ~= nil then
-            dst[k] = v
-        end
-    end
-end
-
 local function saveConfig()
     if typeof(writefile) ~= "function" then return end
     pcall(function()
@@ -260,19 +205,7 @@ local function loadConfig()
                 end
                 if type(decoded.Config) == "table" then
                     for k, v in pairs(decoded.Config) do
-                        if k == "EggLayout" and type(v) == "table" then
-                            local oldPresetVer = tonumber(v.LayoutPresetVersion) or 1
-                            mergeTableDefaults(State.Config.EggLayout, v)
-                            if oldPresetVer < 4 then
-                                State.Config.EggLayout.PlotSide = "Left"
-                                State.Config.EggLayout.Pattern = "Diamond"
-                                State.Config.EggLayout.Spacing = 5.0
-                                State.Config.EggLayout.OffsetX = 0
-                                State.Config.EggLayout.OffsetZ = 2.0
-                                State.Config.EggLayout.PlaceDelay = 0.06
-                                State.Config.EggLayout.LayoutPresetVersion = 4
-                            end
-                        elseif State.Config[k] ~= nil then
+                        if State.Config[k] ~= nil then
                             State.Config[k] = v
                         end
                     end
@@ -503,7 +436,7 @@ end
 local function getMyPlacedEggs(ownedFarm)
     local all, ready, growing = {}, {}, {}
     for _, eggModel in ipairs(CollectionService:GetTagged("PetEggServer")) do
-        if eggModel:IsDescendantOf(workspace) then
+        if eggModel:IsDescendantOf(workspace) and not eggModel.Name:lower():find("contoh") then
             local ownerAttr = eggModel:GetAttribute("OWNER")
             local isMine = (ownerAttr == LocalPlayer.Name)
                 or (ownerAttr == nil and ownedFarm and eggModel:IsDescendantOf(ownedFarm))
@@ -766,36 +699,14 @@ local function getGamePingMs()
     return ping
 end
 
---// AutoPlaceEggs System (VirtualInputManager mouse-click placement on "contoh egg" layout)
-local function isEggTool(tool)
-    if not tool:IsA("Tool") then
-        return false
-    end
-    if tool:GetAttribute("ItemType") == "PetEgg" then
-        return true
-    end
-    if tool:GetAttribute("EggName") ~= nil then
-        return true
-    end
-    return EGG_NAMES[tool.Name] == true
-end
-
-local function collectEggTools()
-    local tools = {}
-    local function scan(parent)
-        if not parent then return end
-        for _, child in parent:GetChildren() do
-            if isEggTool(child) then
-                table.insert(tools, child)
-            end
-        end
-    end
-    scan(LocalPlayer:FindFirstChild("Backpack"))
-    scan(LocalPlayer.Character)
-    return tools
-end
+--// Egg Placement Layout & Click/Touch Helpers (berbasis model "contoh" di PetEgg)
+local EGG_SLOT_RADIUS = 2.5
+local EGG_CLICK_TIMEOUT = 4
+local EGG_MAX_ATTEMPTS_PER_SLOT = 3
+local EGG_PLACE_COOLDOWN = 0.8
 
 local function getEggFolder(farm)
+    if not farm then return nil end
     local important = farm:FindFirstChild("Important")
     if not important then return nil end
     local objectsPhysical = important:FindFirstChild("Objects_Physical")
@@ -804,34 +715,44 @@ local function getEggFolder(farm)
 end
 
 local function isContohEgg(model)
-    return model.Name:lower():find("contoh") ~= nil
+    return model and model.Name:lower():find("contoh") ~= nil
 end
 
--- Susunan slot diambil langsung dari model "contoh egg"
 local function getLayoutSlots(eggFolder)
     local slots = {}
-    for _, child in eggFolder:GetChildren() do
+    if not eggFolder then return slots end
+    for _, child in ipairs(eggFolder:GetChildren()) do
         if child:IsA("Model") and isContohEgg(child) then
-            table.insert(slots, child:GetPivot().Position)
+            local okPos, pos = pcall(function()
+                return child:GetPivot().Position
+            end)
+            if okPos and pos then
+                table.insert(slots, pos)
+            end
         end
     end
     return slots
 end
 
--- Posisi egg yang sudah ditempatkan (selain contoh egg)
 local function getPlacedPositions(eggFolder)
     local placed = {}
-    for _, child in eggFolder:GetChildren() do
+    if not eggFolder then return placed end
+    for _, child in ipairs(eggFolder:GetChildren()) do
         if child:IsA("Model") and not isContohEgg(child) then
-            table.insert(placed, child:GetPivot().Position)
+            local okPos, pos = pcall(function()
+                return child:GetPivot().Position
+            end)
+            if okPos and pos then
+                table.insert(placed, pos)
+            end
         end
     end
     return placed
 end
 
 local function isSlotFree(slotPos, placedPositions)
-    for _, pos in placedPositions do
-        if (pos - slotPos).Magnitude < AutoPlaceEggs.SLOT_RADIUS then
+    for _, pos in ipairs(placedPositions) do
+        if (pos - slotPos).Magnitude < EGG_SLOT_RADIUS then
             return false
         end
     end
@@ -842,233 +763,23 @@ local function slotKey(slotPos)
     return math.floor(slotPos.X) .. "," .. math.floor(slotPos.Z)
 end
 
--- Simulasi klik mouse pada posisi world tertentu
 local function clickWorldPosition(worldPos)
     local camera = workspace.CurrentCamera
     if not camera then return false end
-    if not VirtualInputManager then return false end
     local screenPos, onScreen = camera:WorldToViewportPoint(worldPos)
     if not onScreen then return false end
-    UserInputService.MouseBehavior = Enum.MouseBehavior.Default
-    VirtualInputManager:SendMouseMoveEvent(false, screenPos.X, screenPos.Y, game)
+    pcall(function()
+        UserInputService.MouseBehavior = Enum.MouseBehavior.Default
+    end)
     task.wait(0.15)
-    VirtualInputManager:SendMouseButtonEvent(false, screenPos.X, screenPos.Y, 0, true, game, 0)
-    task.wait(0.1)
-    VirtualInputManager:SendMouseButtonEvent(false, screenPos.X, screenPos.Y, 0, false, game, 0)
-    return true
-end
-
--- Memegang egg dari inventory lalu menempatkannya di slotPos
-local function placeEggAtSlot(tool, slotPos, eggFolder)
-    local character = LocalPlayer.Character
-    local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-    if not humanoid or humanoid.Health <= 0 then return false end
-
-    local function eggPlacedAtSlot()
-        for _, pos in getPlacedPositions(eggFolder) do
-            if (pos - slotPos).Magnitude < AutoPlaceEggs.SLOT_RADIUS then
-                return true
-            end
-        end
-        return false
-    end
-
-    if eggPlacedAtSlot() then return true end
-
-    pcall(function() humanoid:EquipTool(tool) end)
-    task.wait(0.35)
-
-    if not tool.Parent or not tool.Parent:IsDescendantOf(LocalPlayer.Character or {}) then
-        return eggPlacedAtSlot()
-    end
-
-    local clicked = clickWorldPosition(slotPos)
-    if not clicked then
-        pcall(function() humanoid:UnequipTools() end)
-        return false
-    end
-
-    local deadline = os.clock() + AutoPlaceEggs.CLICK_TIMEOUT
-    while os.clock() < deadline do
+    local okClick = pcall(function()
+        VirtualInputManager:SendMouseMoveEvent(screenPos.X, screenPos.Y, game)
+        VirtualInputManager:SendMouseButtonEvent(screenPos.X, screenPos.Y, 0, true, game, 0)
         task.wait(0.1)
-        if eggPlacedAtSlot() then return true end
-    end
-    return false
+        VirtualInputManager:SendMouseButtonEvent(screenPos.X, screenPos.Y, 0, false, game, 0)
+    end)
+    return okClick
 end
-
--- ============================ MAIN PLACEMENT ===============================
-local function setAutoPlaceStatus(text)
-    if AutoPlaceStatusLabel then
-        AutoPlaceStatusLabel.Text = "[Auto Place Egg] " .. text
-        AutoPlaceStatusLabel.Visible = true
-    end
-end
-
-local function tryOnePlacement()
-    warn("[R-HUB] tryOnePlacement: starting...")
-
-    local farm = nil
-
-    -- Coba GetFarmAsync dulu (baru), fallback ke getFarmRoot() (lama, sudah teruji)
-    if GetFarmAsync then
-        local ok, res = pcall(function() return GetFarmAsync(LocalPlayer) end)
-        if ok and res then
-            farm = res
-        end
-    end
-    if not farm then
-        farm = getFarmRoot()
-    end
-
-    if not farm then
-        warn("[R-HUB] tryOnePlacement: farm not found")
-        setAutoPlaceStatus("Farm belum ditemukan, menunggu...")
-        return
-    end
-    warn("[R-HUB] tryOnePlacement: farm found: " .. tostring(farm.Name))
-
-    local eggFolder = getEggFolder(farm)
-    if not eggFolder then
-        warn("[R-HUB] tryOnePlacement: eggFolder not found")
-        setAutoPlaceStatus("Folder PetEgg tidak ditemukan di farm")
-        return
-    end
-    warn("[R-HUB] tryOnePlacement: eggFolder found")
-
-    local tools = collectEggTools()
-    if #tools == 0 then
-        warn("[R-HUB] tryOnePlacement: no egg tools found")
-        setAutoPlaceStatus("Tidak ada egg di inventory. Selesai.")
-        AutoPlaceRunning = false
-        return
-    end
-    warn("[R-HUB] tryOnePlacement: " .. #tools .. " egg tools found")
-
-    local slots = getLayoutSlots(eggFolder)
-    if #slots == 0 then
-        warn("[R-HUB] tryOnePlacement: no layout slots found")
-        setAutoPlaceStatus("Model 'contoh egg' tidak ditemukan (layout kosong)")
-        AutoPlaceRunning = false
-        return
-    end
-    warn("[R-HUB] tryOnePlacement: " .. #slots .. " layout slots found")
-
-    local placedPositions = getPlacedPositions(eggFolder)
-
-    local targetSlot = nil
-    for _, slot in slots do
-        local key = slotKey(slot)
-        if isSlotFree(slot, placedPositions) and (AutoPlaceSlotAttempts[key] or 0) < AutoPlaceEggs.MAX_ATTEMPTS_PER_SLOT then
-            targetSlot = slot
-            break
-        end
-    end
-
-    if not targetSlot then
-        local anyFree = false
-        for _, slot in slots do
-            if isSlotFree(slot, placedPositions) then
-                anyFree = true
-                break
-            end
-        end
-        if anyFree then
-            setAutoPlaceStatus("Slot terlihat tapi tidak bisa diklik (kamera/jarak). Bergeserlah dekat garden.")
-        else
-            setAutoPlaceStatus("Semua slot susunan contoh egg sudah terisi. Selesai.")
-            AutoPlaceRunning = false
-        end
-        return
-    end
-
-    setAutoPlaceStatus("Menempatkan egg (sisa " .. #tools .. " egg)...")
-    local success = placeEggAtSlot(tools[1], targetSlot, eggFolder)
-    if success then
-        AutoPlaceSlotAttempts = {}
-    else
-        local key = slotKey(targetSlot)
-        AutoPlaceSlotAttempts[key] = (AutoPlaceSlotAttempts[key] or 0) + 1
-    end
-end
-
--- Wrapper agar kompatibel dengan pemanggilan placeEggsStep() yang sudah ada
-local function placeEggsStep(forceManual)
-    warn("[R-HUB] placeEggsStep called, forceManual=" .. tostring(forceManual) .. ", AutoPlaceEggs=" .. tostring(State.Config.AutoPlaceEggs))
-    -- forceManual=true: dipakai tombol "Place Egg Now" / "Place Now" di UI
-    -- forceManual=nil/false: dipakai dari main auto hatch loop (berdasarkan State.Config.AutoPlaceEggs)
-    if not forceManual and not State.Config.AutoPlaceEggs then
-        warn("[R-HUB] placeEggsStep: skipping because AutoPlaceEggs is false")
-        return
-    end
-    local ok, err = pcall(tryOnePlacement)
-    if not ok then
-        warn("[R-HUB] AutoPlaceEggs error: " .. tostring(err))
-    end
-end
-
-local isManualPlacing = false
-
--- AutoPlaceEggs status label (terpisah dari status utama)
-local AutoPlaceStatusGui = Instance.new("ScreenGui")
-AutoPlaceStatusGui.Name = "AutoPlaceEggs_Status"
-AutoPlaceStatusGui.ResetOnSpawn = false
-AutoPlaceStatusGui.DisplayOrder = 60
-
-local AutoPlaceStatusLabel = Instance.new("TextLabel")
-AutoPlaceStatusLabel.Size = UDim2.new(0, 420, 0, 32)
-AutoPlaceStatusLabel.Position = UDim2.new(0.5, -210, 0, 8)
-AutoPlaceStatusLabel.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
-AutoPlaceStatusLabel.BackgroundTransparency = 0.35
-AutoPlaceStatusLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
-AutoPlaceStatusLabel.Font = Enum.Font.GothamBold
-AutoPlaceStatusLabel.TextSize = 14
-AutoPlaceStatusLabel.Text = "[Auto Place Egg] Tekan P untuk mulai"
-AutoPlaceStatusLabel.Visible = false
-
-local AutoPlaceCorner = Instance.new("UICorner")
-AutoPlaceCorner.CornerRadius = UDim.new(0, 8)
-AutoPlaceCorner.Parent = AutoPlaceStatusLabel
-AutoPlaceStatusLabel.Parent = AutoPlaceStatusGui
-
-local AutoPlaceGuiParent = PlayerGui
-pcall(function()
-    if typeof(gethui) == "function" then
-        local ok, res = pcall(gethui)
-        if ok and res then
-            AutoPlaceGuiParent = res
-        end
-    end
-end)
-AutoPlaceStatusGui.Parent = AutoPlaceGuiParent
-
--- ================================ LOOP =====================================
-task.spawn(function()
-    while true do
-        task.wait(AutoPlaceEggs.PLACE_COOLDOWN)
-        if AutoPlaceRunning then
-            local ok, err = pcall(tryOnePlacement)
-            if not ok then
-                setAutoPlaceStatus("Error: " .. tostring(err))
-            end
-        end
-    end
-end)
-
--- =============================== TOGGLE ====================================
-UserInputService.InputBegan:Connect(function(input, gameProcessed)
-    if gameProcessed then
-        return
-    end
-    if input.KeyCode == AutoPlaceEggs.TOGGLE_KEY then
-        AutoPlaceRunning = not AutoPlaceRunning
-        AutoPlaceSlotAttempts = {}
-        if AutoPlaceRunning then
-            setAutoPlaceStatus("Aktif - mencari egg di inventory...")
-        else
-            setAutoPlaceStatus("Berhenti. Tekan P untuk mulai lagi.")
-        end
-    end
-end)
 
 --// Clean Text-Only Egg ESP System (No Background, Stable Height 20% Lower)
 local EspEntries = {} -- [eggModel] = { Billboard, Title, Sub }
@@ -1275,16 +986,16 @@ local function sendCycleWebhook(cycleStats, isTest)
         for pType, info in pairs(cycleStats.BrontoByType) do
             cycleBrontoCount += info.Count
             if info.MinKG and info.MaxKG then
-                table.insert(brontoLines, string.format("• %s: %dx (%.3f–%.3f kg)", pType, info.Count, info.MinKG, info.MaxKG))
+                table.insert(brontoLines, string.format("â€¢ %s: %dx (%.3fâ€“%.3f kg)", pType, info.Count, info.MinKG, info.MaxKG))
             else
-                table.insert(brontoLines, string.format("• %s: %dx", pType, info.Count))
+                table.insert(brontoLines, string.format("â€¢ %s: %dx", pType, info.Count))
             end
         end
     end
     if #brontoLines == 0 then
-        table.insert(brontoLines, "• Tidak ada hit Bronto di cycle ini")
+        table.insert(brontoLines, "â€¢ Tidak ada hit Bronto di cycle ini")
     end
-    table.insert(brontoLines, "• Total hatch with Bronto: **" .. tostring(cycleBrontoCount) .. "**")
+    table.insert(brontoLines, "â€¢ Total hatch with Bronto: **" .. tostring(cycleBrontoCount) .. "**")
 
     local luckyBackHatch = (cycleStats and cycleStats.LuckyFromHatch) or 0
     local luckyPct = 0
@@ -1295,43 +1006,43 @@ local function sendCycleWebhook(cycleStats, isTest)
     local luckyFromSell = (cycleStats and cycleStats.LuckyFromSell) or 0
 
     local desc = table.concat({
-        "👤 **PLAYER**",
-        string.format("• `%s (ID: %d)`", LocalPlayer.Name, LocalPlayer.UserId),
+        "ðŸ‘¤ **PLAYER**",
+        string.format("â€¢ `%s (ID: %d)`", LocalPlayer.Name, LocalPlayer.UserId),
         "",
-        "📊 **TRACKING**",
-        string.format("• Total Hatched: **%d**", State.Session.TotalHatched),
-        string.format("• Cycle Count: **%d**", State.Session.CycleCount),
-        string.format("• Bronto Count: **%d**", State.Session.TotalBrontoCount),
-        string.format("• Duration: `%s`", durationStr),
-        string.format("• Cycle Time: `%s`", cycleTimeStr),
+        "ðŸ“Š **TRACKING**",
+        string.format("â€¢ Total Hatched: **%d**", State.Session.TotalHatched),
+        string.format("â€¢ Cycle Count: **%d**", State.Session.CycleCount),
+        string.format("â€¢ Bronto Count: **%d**", State.Session.TotalBrontoCount),
+        string.format("â€¢ Duration: `%s`", durationStr),
+        string.format("â€¢ Cycle Time: `%s`", cycleTimeStr),
         "",
-        "📡 **PING**",
-        string.format("• Game Ping: `%d ms`", pingMs),
+        "ðŸ“¡ **PING**",
+        string.format("â€¢ Game Ping: `%d ms`", pingMs),
         "",
-        "📦 **PETS INVENTORY**",
-        string.format("• Total: **%d/%d** (Free: %d)", bagCount, bagMax, bagFree),
+        "ðŸ“¦ **PETS INVENTORY**",
+        string.format("â€¢ Total: **%d/%d** (Free: %d)", bagCount, bagMax, bagFree),
         "",
-        "• Eggs Remaining:",
-        string.format("%s: %d → %d (%s) 🥚", eggName, startEggs, nowEggs, deltaStr),
+        "â€¢ Eggs Remaining:",
+        string.format("%s: %d â†’ %d (%s) ðŸ¥š", eggName, startEggs, nowEggs, deltaStr),
         "",
-        "🦴 **Hatch Bronto**",
+        "ðŸ¦´ **Hatch Bronto**",
         table.concat(brontoLines, "\n"),
         "",
-        string.format("🍀 **Lucky Egg Back from Hatch (`%.2f%%`)**", luckyPct),
-        string.format("• %s: %dx", eggName, luckyBackHatch),
+        string.format("ðŸ€ **Lucky Egg Back from Hatch (`%.2f%%`)**", luckyPct),
+        string.format("â€¢ %s: %dx", eggName, luckyBackHatch),
         "",
-        "🍀 **Lucky Egg Back from Sell**",
-        string.format("• Pets sold : **%d** (Egg Back: %dx)", soldCount, luckyFromSell),
+        "ðŸ€ **Lucky Egg Back from Sell**",
+        string.format("â€¢ Pets sold : **%d** (Egg Back: %dx)", soldCount, luckyFromSell),
     }, "\n")
 
     local payload = {
         username = "R-HUB Auto Hatch",
         embeds = {
             {
-                title = string.format("🥚 Cycle #%d — Simple Summary%s", State.Session.CycleCount, isTest and " (TEST)" or ""),
+                title = string.format("ðŸ¥š Cycle #%d â€” Simple Summary%s", State.Session.CycleCount, isTest and " (TEST)" or ""),
                 description = desc,
                 color = 16106496, -- #F5C400
-                footer = { text = "R-HUB V1.0 • Grow a Garden" },
+                footer = { text = "R-HUB V1.0 â€¢ Grow a Garden" },
             },
         },
     }
@@ -1387,7 +1098,7 @@ local function updateStartStopVisuals()
     if State.Running then
         StartBtn.BackgroundColor3 = THEME.Accent
         StartBtn.TextColor3 = THEME.TextDark
-        StartBtn.Text = "⚡ RUNNING"
+        StartBtn.Text = "âš¡ RUNNING"
         if StartStroke then
             StartStroke.Color = THEME.AccentBright
             StartStroke.Thickness = 1.5
@@ -1402,7 +1113,7 @@ local function updateStartStopVisuals()
     else
         StartBtn.BackgroundColor3 = THEME.BgDimBtn
         StartBtn.TextColor3 = THEME.TextMuted
-        StartBtn.Text = "⚡ START"
+        StartBtn.Text = "âš¡ START"
         if StartStroke then
             StartStroke.Color = THEME.Border
             StartStroke.Thickness = 1
@@ -1615,16 +1326,180 @@ local function ensureEggToolEquipped(char, humanoid, eggName)
         task.wait(0.04)
     end
     if eggTool.Parent == char then
-        -- Brief settle so server registers newly equipped tool before InputGateway.Activation fires
+        -- Brief settle so server registers newly equipped tool before click/touch placement fires
         task.wait(0.05)
         return eggTool
     end
     return nil
 end
 
--- placeEggsStep lama diganti dengan wrapper AutoPlaceEggs di atas
+local function placeEggAtSlot(tool, slotPos, eggFolder, canContinue)
+    local character = LocalPlayer.Character
+    local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+    if not humanoid or humanoid.Health <= 0 then return false end
 
+    local function eggPlacedAtSlot()
+        for _, pos in ipairs(getPlacedPositions(eggFolder)) do
+            if (pos - slotPos).Magnitude < EGG_SLOT_RADIUS then
+                return true
+            end
+        end
+        return false
+    end
 
+    if eggPlacedAtSlot() then return true end
+
+    if tool.Parent ~= character then
+        pcall(function() humanoid:EquipTool(tool) end)
+        task.wait(0.35)
+    end
+
+    if not tool.Parent or not tool.Parent:IsDescendantOf(character) then
+        return eggPlacedAtSlot()
+    end
+
+    local clicked = clickWorldPosition(slotPos)
+    if not clicked then
+        pcall(function() humanoid:UnequipTools() end)
+        return false
+    end
+
+    local deadline = os.clock() + EGG_CLICK_TIMEOUT
+    while os.clock() < deadline do
+        if canContinue and not canContinue() then break end
+        task.wait(0.1)
+        if eggPlacedAtSlot() then return true end
+    end
+    return false
+end
+
+local isManualPlacing = false
+local isStepPlacing = false
+local function placeEggsStep(forceManual)
+    if not forceManual and not State.Config.AutoPlaceEggs then
+        return
+    end
+    if isStepPlacing then return end
+    isStepPlacing = true
+
+    local function canContinue()
+        return forceManual or State.Running
+    end
+
+    local okStep, errStep = pcall(function()
+        local farm = getFarmRoot()
+        if not farm then
+            local okAsync, asyncFarm = pcall(function()
+                return GetFarmAsync(LocalPlayer)
+            end)
+            if okAsync and asyncFarm and isFarmOwned(asyncFarm) then
+                farm = asyncFarm
+            end
+        end
+        if not farm then
+            setStatus("Farm milikmu tidak ditemukan, menunggu...")
+            return
+        end
+
+        local eggFolder = getEggFolder(farm)
+        if not eggFolder then
+            setStatus("Folder PetEgg tidak ditemukan di farm")
+            return
+        end
+
+        local farmLimit = getMaxEggsLimit()
+        local desired = tonumber(State.Config.MaxEggs) or 3
+        local maxTarget = math.min(desired, farmLimit)
+
+        local initialPlaced = getMyPlacedEggs(farm)
+        if #initialPlaced >= maxTarget then
+            if forceManual then
+                setStatus(string.format("Telur sudah penuh (%d/%d)!", #initialPlaced, maxTarget))
+            end
+            return
+        end
+
+        local slots = getLayoutSlots(eggFolder)
+        if #slots == 0 then
+            setStatus("Model 'contoh egg' tidak ditemukan di PetEgg (layout kosong)")
+            return
+        end
+
+        local slotAttempts = {}
+        while canContinue() do
+            local currentEggs = getMyPlacedEggs(farm)
+            if #currentEggs >= maxTarget then
+                break
+            end
+
+            local char = LocalPlayer.Character
+            local humanoid = char and char:FindFirstChildOfClass("Humanoid")
+            if not humanoid or humanoid.Health <= 0 then
+                setStatus("Menunggu karakter siap...")
+                break
+            end
+
+            local placedPositions = getPlacedPositions(eggFolder)
+            local targetSlot = nil
+            local anyFree = false
+            for _, slot in ipairs(slots) do
+                if isSlotFree(slot, placedPositions) then
+                    anyFree = true
+                    local key = slotKey(slot)
+                    if (slotAttempts[key] or 0) < EGG_MAX_ATTEMPTS_PER_SLOT then
+                        targetSlot = slot
+                        break
+                    end
+                end
+            end
+
+            if not targetSlot then
+                if anyFree then
+                    setStatus("Slot terlihat tapi tidak bisa diklik (kamera/jarak). Arahkan kamera ke plot.")
+                else
+                    setStatus("Semua slot susunan contoh egg sudah terisi.")
+                end
+                break
+            end
+
+            local eggTool = ensureEggToolEquipped(char, humanoid, State.Config.SelectedEgg)
+            if not eggTool then
+                setStatus("Telur habis di tas: " .. tostring(State.Config.SelectedEgg))
+                break
+            end
+
+            setStatus(string.format("Menempatkan %s (%d/%d)...", tostring(State.Config.SelectedEgg), #currentEggs, maxTarget))
+            local success = placeEggAtSlot(eggTool, targetSlot, eggFolder, canContinue)
+            if success then
+                slotAttempts = {}
+            else
+                local key = slotKey(targetSlot)
+                slotAttempts[key] = (slotAttempts[key] or 0) + 1
+            end
+
+            if canContinue() then
+                task.wait(EGG_PLACE_COOLDOWN)
+            end
+        end
+
+        local char = LocalPlayer.Character
+        local humanoid = char and char:FindFirstChildOfClass("Humanoid")
+        if humanoid then
+            pcall(function() humanoid:UnequipTools() end)
+        end
+
+        local finalCount = #getMyPlacedEggs(farm)
+        if forceManual then
+            setStatus(string.format("Place Egg Now: %d/%d telur terpasang", finalCount, maxTarget))
+        end
+    end)
+
+    isStepPlacing = false
+    if not okStep then
+        setStatus("Error place egg: " .. tostring(errStep))
+        warn("[R-HUB] placeEggsStep error:", errStep)
+    end
+end
 
 local function waitEggsRemoved(eggList, timeoutSec)
     local deadline = os.clock() + (timeoutSec or 6)
@@ -2326,7 +2201,7 @@ local MinimizeBtn = create("TextButton", {
     Position = UDim2.new(1, -34, 0, 6),
     BackgroundColor3 = THEME.BgCard,
     Font = Enum.Font.GothamBold,
-    Text = "−",
+    Text = "âˆ’",
     TextSize = 16,
     TextColor3 = THEME.TextPrimary,
     Parent = Header,
@@ -2340,7 +2215,7 @@ local ResetPosBtn = create("TextButton", {
     Position = UDim2.new(1, -68, 0, 6),
     BackgroundColor3 = THEME.BgCard,
     Font = Enum.Font.GothamBold,
-    Text = "↻",
+    Text = "â†»",
     TextSize = 14,
     TextColor3 = THEME.TextPrimary,
     Parent = Header,
@@ -2490,7 +2365,7 @@ StartBtn = create("TextButton", {
     Position = UDim2.fromOffset(0, 3),
     BackgroundColor3 = THEME.BgDimBtn,
     Font = Enum.Font.GothamBlack,
-    Text = "⚡ START",
+    Text = "âš¡ START",
     TextSize = 12,
     TextColor3 = THEME.TextMuted,
     Parent = BottomBar,
@@ -2539,7 +2414,7 @@ for i, sName in ipairs(SubTabNames) do
         Size = UDim2.fromOffset(isGear and 34 or 84, 28),
         BackgroundColor3 = THEME.BgCard,
         Font = Enum.Font.GothamBold,
-        Text = isGear and "⚙" or sName,
+        Text = isGear and "âš™" or sName,
         TextSize = isGear and 15 or 11,
         TextColor3 = THEME.TextSecondary,
         LayoutOrder = i,
@@ -2697,7 +2572,7 @@ local function buildTeamTab(teamName)
         Position = UDim2.fromOffset(0, 108),
         BackgroundTransparency = 1,
         Font = Enum.Font.GothamMedium,
-        Text = "Select Pet (" .. teamName .. " • ❤ Fav Only)",
+        Text = "Select Pet (" .. teamName .. " â€¢ â¤ Fav Only)",
         TextSize = 11,
         TextColor3 = THEME.TextSecondary,
         TextXAlignment = Enum.TextXAlignment.Left,
@@ -2798,7 +2673,7 @@ local function buildTeamTab(teamName)
                     Size = UDim2.new(1, -6, 0, 26),
                     BackgroundColor3 = isSelected and THEME.Accent or THEME.BgCard,
                     Font = Enum.Font.GothamBold,
-                    Text = "  ❤ " .. pet.Display,
+                    Text = "  â¤ " .. pet.Display,
                     TextSize = 11,
                     TextColor3 = isSelected and THEME.TextDark or THEME.TextPrimary,
                     TextXAlignment = Enum.TextXAlignment.Left,
@@ -2997,296 +2872,8 @@ local function openSelectionModal(title, getItemsFn, onSelectFn)
     ModalOverlay.Visible = true
 end
 
---// Egg Position & Layout Modal
-local PosOverlay = create("TextButton", {
-    Name = "PosOverlay",
-    Size = UDim2.fromScale(1, 1),
-    BackgroundColor3 = Color3.new(0, 0, 0),
-    BackgroundTransparency = 0.45,
-    Text = "",
-    AutoButtonColor = false,
-    Visible = false,
-    ZIndex = 40,
-    Parent = MainFrame,
-})
-
-local PosBox = create("Frame", {
-    Size = UDim2.fromOffset(360, 326),
-    Position = UDim2.new(0.5, -180, 0.5, -163),
-    BackgroundColor3 = Color3.fromRGB(18, 18, 22),
-    ZIndex = 41,
-    Parent = PosOverlay,
-})
-addCorner(PosBox, 10)
-addStroke(PosBox, THEME.AccentDim, 1.5)
-
-create("TextLabel", {
-    Size = UDim2.new(1, -50, 0, 32),
-    Position = UDim2.fromOffset(12, 4),
-    BackgroundTransparency = 1,
-    Font = Enum.Font.GothamBold,
-    Text = "📍 Egg Position & Layout (Dari Jauh)",
-    TextSize = 12,
-    TextColor3 = THEME.Accent,
-    TextXAlignment = Enum.TextXAlignment.Left,
-    ZIndex = 42,
-    Parent = PosBox,
-})
-
-local PosCloseBtn = create("TextButton", {
-    Size = UDim2.fromOffset(26, 26),
-    Position = UDim2.new(1, -34, 0, 7),
-    BackgroundColor3 = THEME.BgCard,
-    Font = Enum.Font.GothamBold,
-    Text = "X",
-    TextSize = 12,
-    TextColor3 = THEME.TextPrimary,
-    ZIndex = 42,
-    Parent = PosBox,
-})
-addCorner(PosCloseBtn, 6)
-addStroke(PosCloseBtn, THEME.AccentDim, 1.2)
-PosCloseBtn.MouseButton1Click:Connect(function()
-    PosOverlay.Visible = false
-end)
-
-local openPosModal
-do
-    local layout = State.Config.EggLayout
-
-    -- Row: Plot Side (Left | Right | Both)
-    create("TextLabel", {
-        Size = UDim2.fromOffset(90, 24),
-        Position = UDim2.fromOffset(12, 42),
-        BackgroundTransparency = 1,
-        Font = Enum.Font.GothamBold,
-        Text = "Plot Side",
-        TextSize = 11,
-        TextColor3 = THEME.TextSecondary,
-        TextXAlignment = Enum.TextXAlignment.Left,
-        ZIndex = 42,
-        Parent = PosBox,
-    })
-
-    local sideBtns = {}
-    for i, sName in ipairs({ "Left", "Right", "Both" }) do
-        local b = create("TextButton", {
-            Size = UDim2.fromOffset(74, 24),
-            Position = UDim2.fromOffset(112 + (i - 1) * 80, 42),
-            BackgroundColor3 = THEME.BgInput,
-            Font = Enum.Font.GothamBold,
-            Text = sName,
-            TextSize = 10,
-            TextColor3 = THEME.TextSecondary,
-            ZIndex = 42,
-            Parent = PosBox,
-        })
-        addCorner(b, 6)
-        local st = addStroke(b, THEME.Border, 1)
-        sideBtns[sName] = { Btn = b, Stroke = st }
-        b.MouseButton1Click:Connect(function()
-            layout.PlotSide = sName
-            saveConfig()
-            openPosModal(true)
-        end)
-    end
-
-    -- Row: Pattern (Diamond | CenterGrid | StraightLine)
-    create("TextLabel", {
-        Size = UDim2.fromOffset(90, 24),
-        Position = UDim2.fromOffset(12, 74),
-        BackgroundTransparency = 1,
-        Font = Enum.Font.GothamBold,
-        Text = "Formasi",
-        TextSize = 11,
-        TextColor3 = THEME.TextSecondary,
-        TextXAlignment = Enum.TextXAlignment.Left,
-        ZIndex = 42,
-        Parent = PosBox,
-    })
-
-    local patDefs = {
-        { Id = "Diamond", Label = "Diamond" },
-        { Id = "CenterGrid", Label = "Grid Rapi" },
-        { Id = "StraightLine", Label = "Garis Lurus" },
-    }
-    local patBtns = {}
-    for i, pInfo in ipairs(patDefs) do
-        local b = create("TextButton", {
-            Size = UDim2.fromOffset(74, 24),
-            Position = UDim2.fromOffset(112 + (i - 1) * 80, 74),
-            BackgroundColor3 = THEME.BgInput,
-            Font = Enum.Font.GothamBold,
-            Text = pInfo.Label,
-            TextSize = 10,
-            TextColor3 = THEME.TextSecondary,
-            ZIndex = 42,
-            Parent = PosBox,
-        })
-        addCorner(b, 6)
-        local st = addStroke(b, THEME.Border, 1)
-        patBtns[pInfo.Id] = { Btn = b, Stroke = st }
-        b.MouseButton1Click:Connect(function()
-            layout.Pattern = pInfo.Id
-            saveConfig()
-            openPosModal(true)
-        end)
-    end
-
-    local function makePosNumBox(label, yPos, key, minV, maxV, fallback)
-        create("TextLabel", {
-            Size = UDim2.fromOffset(210, 24),
-            Position = UDim2.fromOffset(12, yPos),
-            BackgroundTransparency = 1,
-            Font = Enum.Font.Gotham,
-            Text = label,
-            TextSize = 11,
-            TextColor3 = THEME.TextPrimary,
-            TextXAlignment = Enum.TextXAlignment.Left,
-            ZIndex = 42,
-            Parent = PosBox,
-        })
-        local box = create("TextBox", {
-            Size = UDim2.fromOffset(110, 24),
-            Position = UDim2.new(1, -122, 0, yPos),
-            BackgroundColor3 = THEME.BgInput,
-            Font = Enum.Font.GothamBold,
-            Text = tostring(layout[key] or fallback),
-            TextSize = 11,
-            TextColor3 = THEME.TextPrimary,
-            ClearTextOnFocus = false,
-            ZIndex = 42,
-            Parent = PosBox,
-        })
-        addCorner(box, 6)
-        addStroke(box, THEME.Border, 1)
-        box.FocusLost:Connect(function()
-            local v = math.clamp(parseNum(box.Text, fallback), minV, maxV)
-            layout[key] = v
-            box.Text = tostring(v)
-            saveConfig()
-        end)
-        return box
-    end
-
-    local perRowBox = makePosNumBox("Telur Per Baris (Grid Mode)", 108, "PerRow", 1, 15, 5)
-    local spacingBox = makePosNumBox("Jarak Antar Telur (Studs)", 138, "Spacing", 3.0, 12.0, 5.0)
-    local offsetXBox = makePosNumBox("Geser Posisi X (Kiri/Kanan)", 168, "OffsetX", -25, 25, 0)
-    local offsetZBox = makePosNumBox("Geser Posisi Z (Maju/Mundur)", 198, "OffsetZ", -25, 25, 2.0)
-    local placeDelayBox = makePosNumBox("Jeda Pasang (0 = Tanpa Jeda)", 228, "PlaceDelay", 0, 1.0, 0.06)
-
-    local setMyPosBtn = create("TextButton", {
-        Size = UDim2.fromOffset(162, 28),
-        Position = UDim2.fromOffset(12, 262),
-        BackgroundColor3 = THEME.BgCard,
-        Font = Enum.Font.GothamBold,
-        Text = "📍 Center ke Posisiku",
-        TextSize = 10,
-        TextColor3 = THEME.Accent,
-        ZIndex = 42,
-        Parent = PosBox,
-    })
-    addCorner(setMyPosBtn, 6)
-    addStroke(setMyPosBtn, THEME.AccentDim, 1)
-    setMyPosBtn.MouseButton1Click:Connect(function()
-        local farm = getFarmRoot()
-        local hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
-        if not farm or not hrp then
-            setStatus("Karakter/Farm belum siap!")
-            return
-        end
-        local parts = getOrderedPlantParts(farm, "Both")
-        if #parts == 0 then
-            setStatus("Part Can_Plant tidak ditemukan di farm!")
-            return
-        end
-        local bestPart = parts[1]
-        local bestDist = math.huge
-        for _, p in ipairs(parts) do
-            local d = (p.Position - hrp.Position).Magnitude
-            if d < bestDist then
-                bestDist = d
-                bestPart = p
-            end
-        end
-        local spawnPt = farm:FindFirstChild("Spawn_Point")
-        local detectedSide = getPlantPartSide(bestPart, spawnPt)
-        if detectedSide == "Left" or detectedSide == "Right" then
-            layout.PlotSide = detectedSide
-        end
-        local rel = bestPart.CFrame:PointToObjectSpace(hrp.Position)
-        local maxX = math.max(0, bestPart.Size.X * 0.5 - 2.5)
-        local maxZ = math.max(0, bestPart.Size.Z * 0.5 - 2.5)
-        layout.OffsetX = math.clamp(math.round(rel.X * 10) / 10, -maxX, maxX)
-        layout.OffsetZ = math.clamp(math.round(rel.Z * 10) / 10, -maxZ, maxZ)
-        saveConfig()
-        openPosModal(true)
-        setStatus(string.format("Center diatur ke plot %s (%.1f, %.1f)", layout.PlotSide, layout.OffsetX, layout.OffsetZ))
-    end)
-
-    local resetPosBtn = create("TextButton", {
-        Size = UDim2.fromOffset(162, 28),
-        Position = UDim2.new(1, -174, 0, 262),
-        BackgroundColor3 = THEME.BgCard,
-        Font = Enum.Font.GothamBold,
-        Text = "↺ Reset Tengah Plot",
-        TextSize = 10,
-        TextColor3 = THEME.TextPrimary,
-        ZIndex = 42,
-        Parent = PosBox,
-    })
-    addCorner(resetPosBtn, 6)
-    addStroke(resetPosBtn, THEME.Border, 1)
-    resetPosBtn.MouseButton1Click:Connect(function()
-        layout.PlotSide = "Left"
-        layout.Pattern = "Diamond"
-        layout.OffsetX = 0
-        layout.OffsetZ = 2.0
-        layout.Spacing = 5.0
-        layout.PlaceDelay = 0.06
-        layout.LayoutPresetVersion = 4
-        saveConfig()
-        openPosModal(true)
-    end)
-
-    create("TextLabel", {
-        Size = UDim2.new(1, -24, 0, 22),
-        Position = UDim2.fromOffset(12, 296),
-        BackgroundTransparency = 1,
-        Font = Enum.Font.Gotham,
-        Text = "Tips: Diamond = 1-3-5-3-1 seperti foto! Pasang otomatis dari jauh tanpa jalan.",
-        TextSize = 10,
-        TextColor3 = THEME.TextSecondary,
-        ZIndex = 42,
-        Parent = PosBox,
-    })
-
-    openPosModal = function(keepOpen)
-        for sName, objs in pairs(sideBtns) do
-            local active = (layout.PlotSide == sName)
-            objs.Btn.BackgroundColor3 = active and Color3.fromRGB(48, 38, 14) or THEME.BgInput
-            objs.Btn.TextColor3 = active and THEME.Accent or THEME.TextSecondary
-            objs.Stroke.Color = active and THEME.AccentDim or THEME.Border
-        end
-        for pId, objs in pairs(patBtns) do
-            local active = (layout.Pattern == pId)
-            objs.Btn.BackgroundColor3 = active and Color3.fromRGB(48, 38, 14) or THEME.BgInput
-            objs.Btn.TextColor3 = active and THEME.Accent or THEME.TextSecondary
-            objs.Stroke.Color = active and THEME.AccentDim or THEME.Border
-        end
-        perRowBox.Text = tostring(layout.PerRow)
-        spacingBox.Text = tostring(layout.Spacing)
-        offsetXBox.Text = tostring(layout.OffsetX)
-        offsetZBox.Text = tostring(layout.OffsetZ)
-        placeDelayBox.Text = tostring(layout.PlaceDelay)
-        if not keepOpen then
-            PosOverlay.Visible = true
-        end
-    end
-end
-
 --// =====================================================
---// SUB-TAB: CONFIG (Matches Reference Photos + Egg Pos + Batch + ESP)
+--// SUB-TAB: CONFIG (Matches Reference Photos + Batch + ESP)
 --// =====================================================
 local espSyncCallbacks = {}
 local function syncEspVisuals()
@@ -3310,7 +2897,7 @@ do
         Position = UDim2.fromOffset(0, 1),
         BackgroundColor3 = THEME.BgInput,
         Font = Enum.Font.GothamBold,
-        Text = "🥚 " .. State.Config.SelectedEgg .. "  ▼",
+        Text = "ðŸ¥š " .. State.Config.SelectedEgg .. "  â–¼",
         TextSize = 10,
         TextColor3 = THEME.TextPrimary,
         TextTruncate = Enum.TextTruncate.AtEnd,
@@ -3410,7 +2997,7 @@ do
         updateEggESPs()
     end)
 
-    -- Row 2: Sell Mode + Egg Pos Button
+    -- Row 2: Sell Mode + Place Now Button
     local sellModeRow = create("Frame", {
         Size = UDim2.new(1, 0, 0, 28),
         Position = UDim2.fromOffset(0, 32),
@@ -3432,28 +3019,12 @@ do
         Parent = sellModeRow,
     })
 
-    local eggPosBtn = create("TextButton", {
-        Size = UDim2.fromOffset(66, 22),
-        Position = UDim2.fromOffset(76, 3),
-        BackgroundColor3 = THEME.BgInput,
-        Font = Enum.Font.GothamBold,
-        Text = "📍 Pos",
-        TextSize = 10,
-        TextColor3 = THEME.Accent,
-        Parent = sellModeRow,
-    })
-    addCorner(eggPosBtn, 6)
-    addStroke(eggPosBtn, THEME.AccentDim, 1)
-    eggPosBtn.MouseButton1Click:Connect(function()
-        openPosModal(false)
-    end)
-
     local placeNowCfgBtn = create("TextButton", {
         Size = UDim2.fromOffset(90, 22),
-        Position = UDim2.fromOffset(146, 3),
+        Position = UDim2.fromOffset(76, 3),
         BackgroundColor3 = Color3.fromRGB(26, 46, 32),
         Font = Enum.Font.GothamBold,
-        Text = "🥚 Place Now",
+        Text = "ðŸ¥š Place Now",
         TextSize = 10,
         TextColor3 = THEME.Green,
         Parent = sellModeRow,
@@ -3564,7 +3135,7 @@ do
     })
     create("UIListLayout", { Padding = UDim.new(0, 5), SortOrder = Enum.SortOrder.LayoutOrder, Parent = rulesScroll })
 
-    -- Row 5 (Bottom): Select Pet Type -> [Select Pet... ▼]
+    -- Row 5 (Bottom): Select Pet Type -> [Select Pet... â–¼]
     local selectTypeBar = create("Frame", {
         Size = UDim2.new(1, 0, 0, 30),
         Position = UDim2.new(0, 0, 1, -30),
@@ -3589,7 +3160,7 @@ do
         Position = UDim2.new(1, -210, 0, 2),
         BackgroundColor3 = THEME.BgInput,
         Font = Enum.Font.GothamBold,
-        Text = "Select Pet...          ▼",
+        Text = "Select Pet...          â–¼",
         TextSize = 11,
         TextColor3 = THEME.TextPrimary,
         Parent = selectTypeBar,
@@ -3655,7 +3226,7 @@ do
                     statusTxt = "<font color=\"#3ECF6E\">" .. keepTag .. "</font>"
                 else
                     statusTxt = string.format(
-                        "<font color=\"#DC3E3E\">&lt; %s SELL</font>  <font color=\"#787A88\">|</font>  <font color=\"#3ECF6E\">≥ %s %s</font>",
+                        "<font color=\"#DC3E3E\">&lt; %s SELL</font>  <font color=\"#787A88\">|</font>  <font color=\"#3ECF6E\">â‰¥ %s %s</font>",
                         kgStr,
                         kgStr,
                         keepTag
@@ -3792,7 +3363,7 @@ do
                 local cnt = counts[eggName] or 0
                 local hatchTime = PetEggs[eggName] and PetEggs[eggName].HatchTime or 0
                 table.insert(list, {
-                    Label = string.format("%s  (x%d • %ds)", eggName, cnt, hatchTime),
+                    Label = string.format("%s  (x%d â€¢ %ds)", eggName, cnt, hatchTime),
                     Value = eggName,
                     Selected = (State.Config.SelectedEgg == eggName),
                     Dim = (cnt == 0),
@@ -3802,7 +3373,7 @@ do
         end, function(chosenEgg)
             State.Config.SelectedEgg = chosenEgg
             State.Session.InitialEggCount = getEggInventoryCounts()[chosenEgg] or 0
-            eggDropdownBtn.Text = "🥚 " .. chosenEgg .. "  ▼"
+            eggDropdownBtn.Text = "ðŸ¥š " .. chosenEgg .. "  â–¼"
             saveConfig()
         end)
     end)
@@ -3848,7 +3419,7 @@ do
 end
 
 --// =====================================================
---// SUB-TAB: SETTINGS (⚙)
+--// SUB-TAB: SETTINGS (âš™)
 --// =====================================================
 do
     local sFrame = SubTabFrames["Settings"]
@@ -3918,7 +3489,7 @@ do
             Position = UDim2.new(xScale, xOff, 0, y),
             BackgroundColor3 = State.Config[key] and THEME.Accent or THEME.BgInput,
             Font = Enum.Font.GothamBold,
-            Text = (State.Config[key] and "✓ " or "✗ ") .. label,
+            Text = (State.Config[key] and "âœ“ " or "âœ— ") .. label,
             TextSize = 10,
             TextColor3 = State.Config[key] and THEME.TextDark or THEME.TextSecondary,
             Parent = card,
@@ -3926,7 +3497,7 @@ do
         addCorner(btn, 6)
         local function refresh()
             btn.BackgroundColor3 = State.Config[key] and THEME.Accent or THEME.BgInput
-            btn.Text = (State.Config[key] and "✓ " or "✗ ") .. label
+            btn.Text = (State.Config[key] and "âœ“ " or "âœ— ") .. label
             btn.TextColor3 = State.Config[key] and THEME.TextDark or THEME.TextSecondary
         end
         if key == "EspEnabled" then
@@ -4084,7 +3655,7 @@ do
                     Position = UDim2.fromOffset(8, 0),
                     BackgroundTransparency = 1,
                     Font = Enum.Font.GothamBold,
-                    Text = (p.IsFavorite and "❤ " or "") .. p.Display,
+                    Text = (p.IsFavorite and "â¤ " or "") .. p.Display,
                     TextSize = 11,
                     TextColor3 = p.IsFavorite and THEME.Accent or THEME.TextPrimary,
                     TextXAlignment = Enum.TextXAlignment.Left,
@@ -4155,7 +3726,7 @@ do
         Position = UDim2.fromOffset(10, 34),
         BackgroundColor3 = THEME.Accent,
         Font = Enum.Font.GothamBold,
-        Text = "🔄 Rejoin Server",
+        Text = "ðŸ”„ Rejoin Server",
         TextSize = 11,
         TextColor3 = THEME.TextDark,
         Parent = rejoinCard,
@@ -4165,7 +3736,7 @@ do
         rejoinNowBtn.Text = "REJOINING..."
         setStatus("Rejoining server...")
         rejoinServer()
-        rejoinNowBtn.Text = "🔄 Rejoin Server"
+        rejoinNowBtn.Text = "ðŸ”„ Rejoin Server"
     end)
 
     local autoRejoinBtn = create("TextButton", {
@@ -4173,7 +3744,7 @@ do
         Position = UDim2.new(0.5, 2, 0, 34),
         BackgroundColor3 = State.Config.AutoRejoin and THEME.Accent or THEME.BgInput,
         Font = Enum.Font.GothamBold,
-        Text = (State.Config.AutoRejoin and "✓ " or "✗ ") .. "Auto-Rejoin Kick/DC",
+        Text = (State.Config.AutoRejoin and "âœ“ " or "âœ— ") .. "Auto-Rejoin Kick/DC",
         TextSize = 10,
         TextColor3 = State.Config.AutoRejoin and THEME.TextDark or THEME.TextSecondary,
         Parent = rejoinCard,
@@ -4184,7 +3755,7 @@ do
         saveConfig()
         autoRejoinBtn.BackgroundColor3 = State.Config.AutoRejoin and THEME.Accent or THEME.BgInput
         autoRejoinBtn.TextColor3 = State.Config.AutoRejoin and THEME.TextDark or THEME.TextSecondary
-        autoRejoinBtn.Text = (State.Config.AutoRejoin and "✓ " or "✗ ") .. "Auto-Rejoin Kick/DC"
+        autoRejoinBtn.Text = (State.Config.AutoRejoin and "âœ“ " or "âœ— ") .. "Auto-Rejoin Kick/DC"
     end)
 
     local antiAfkEnabled = true
@@ -4193,7 +3764,7 @@ do
         Position = UDim2.fromOffset(10, 70),
         BackgroundColor3 = THEME.Accent,
         Font = Enum.Font.GothamBold,
-        Text = "✓ Anti-AFK (Active)",
+        Text = "âœ“ Anti-AFK (Active)",
         TextSize = 11,
         TextColor3 = THEME.TextDark,
         Parent = rejoinCard,
@@ -4203,7 +3774,7 @@ do
         antiAfkEnabled = not antiAfkEnabled
         afkBtn.BackgroundColor3 = antiAfkEnabled and THEME.Accent or THEME.BgInput
         afkBtn.TextColor3 = antiAfkEnabled and THEME.TextDark or THEME.TextSecondary
-        afkBtn.Text = antiAfkEnabled and "✓ Anti-AFK (Active)" or "✗ Anti-AFK (Off)"
+        afkBtn.Text = antiAfkEnabled and "âœ“ Anti-AFK (Active)" or "âœ— Anti-AFK (Off)"
     end)
 
     LocalPlayer.Idled:Connect(function()
@@ -4264,7 +3835,7 @@ do
         Position = UDim2.fromOffset(10, 64),
         BackgroundColor3 = State.Config.WebhookEnabled and THEME.Accent or THEME.BgInput,
         Font = Enum.Font.GothamBold,
-        Text = State.Config.WebhookEnabled and "✓ Webhook: ON" or "✗ Webhook: OFF",
+        Text = State.Config.WebhookEnabled and "âœ“ Webhook: ON" or "âœ— Webhook: OFF",
         TextSize = 10,
         TextColor3 = State.Config.WebhookEnabled and THEME.TextDark or THEME.TextSecondary,
         Parent = whCard,
@@ -4276,7 +3847,7 @@ do
         saveConfig()
         whToggleBtn.BackgroundColor3 = State.Config.WebhookEnabled and THEME.Accent or THEME.BgInput
         whToggleBtn.TextColor3 = State.Config.WebhookEnabled and THEME.TextDark or THEME.TextSecondary
-        whToggleBtn.Text = State.Config.WebhookEnabled and "✓ Webhook: ON" or "✗ Webhook: OFF"
+        whToggleBtn.Text = State.Config.WebhookEnabled and "âœ“ Webhook: ON" or "âœ— Webhook: OFF"
     end)
 
     local whTestBtn = create("TextButton", {
@@ -4284,7 +3855,7 @@ do
         Position = UDim2.new(0.5, 2, 0, 64),
         BackgroundColor3 = THEME.BgInput,
         Font = Enum.Font.GothamBold,
-        Text = "📨 Test Webhook",
+        Text = "ðŸ“¨ Test Webhook",
         TextSize = 10,
         TextColor3 = THEME.Accent,
         Parent = whCard,
@@ -4347,7 +3918,7 @@ do
         Position = UDim2.fromOffset(10, 34),
         BackgroundColor3 = Color3.fromRGB(26, 46, 32),
         Font = Enum.Font.GothamBold,
-        Text = "🥚 Place Egg Now",
+        Text = "ðŸ¥š Place Egg Now",
         TextSize = 10,
         TextColor3 = THEME.Green,
         Parent = utilCard,
