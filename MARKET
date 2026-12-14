@@ -15,7 +15,7 @@
     7. Anti-AFK (seperti R-HUB Auto Hatch)
 ]]
 
-repeat task.wait(0.2) until game:IsLoaded()
+repeat wait(0.2) until game:IsLoaded()
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -607,7 +607,7 @@ local function addTxLog(kind, text)
         table.remove(State.Session.TxLogs)
     end
     if OnLogUpdatedCallback then
-        task.defer(OnLogUpdatedCallback)
+        spawn(OnLogUpdatedCallback)
     end
 end
 
@@ -748,8 +748,8 @@ local function handleTransaction(tx)
         local buyerName = (tx.buyer and tx.buyer.username) or "?"
         addTxLog("SOLD", string.format("%s terjual ke @%s (%s Tokens)", friendly, buyerName, formatComma(price)))
         if State.Config.WebhookEnabled and State.Config.WebhookSold then
-            task.spawn(function()
-                task.wait(0.25)
+            spawn(function()
+                wait(0.25)
                 sendDiscordEmbed(
                     "R-HUB — Market Sold",
                     formatTransactionWebhookDesc("SOLD", tx),
@@ -763,8 +763,8 @@ local function handleTransaction(tx)
         local sellerName = (tx.seller and tx.seller.username) or "?"
         addTxLog("BOUGHT", string.format("Beli %s dari @%s (%s Tokens)", friendly, sellerName, formatComma(price)))
         if State.Config.WebhookEnabled and State.Config.WebhookBought then
-            task.spawn(function()
-                task.wait(0.25)
+            spawn(function()
+                wait(0.25)
                 sendDiscordEmbed(
                     "R-HUB — Market Bought",
                     formatTransactionWebhookDesc("BOUGHT", tx),
@@ -787,11 +787,11 @@ local disconnectNotified = false
 local function onDisconnectedEvent(reason)
     if disconnectNotified then return end
     disconnectNotified = true
-    task.spawn(function()
+    spawn(function()
         sendDisconnectWebhook(reason)
     end)
     if State.Config.AutoRejoin then
-        task.delay(2.0, function()
+        delay(2.0, function()
             pcall(function()
                 if game.JobId and game.JobId ~= "" then
                     TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, LocalPlayer)
@@ -809,7 +809,7 @@ GuiService.ErrorMessageChanged:Connect(function(msg)
     end
 end)
 
-task.spawn(function()
+spawn(function()
     if not CoreGui then return end
     local promptGui = CoreGui:FindFirstChild("RobloxPromptGui")
     if promptGui then
@@ -817,7 +817,7 @@ task.spawn(function()
         if overlay then
             overlay.ChildAdded:Connect(function(child)
                 if child.Name == "ErrorPrompt" then
-                    task.wait(0.15)
+                    wait(0.15)
                     local msg = "Disconnected from server"
                     pcall(function()
                         local lbl = child:FindFirstChild("ErrorMessage", true)
@@ -987,15 +987,15 @@ local function queueScriptForNextServer()
     local custom = tostring(State.Config.HopBootstrapCode or ""):gsub("^%s+", ""):gsub("%s+$", "")
     if custom ~= "" then
         if custom:match("^https?://") then
-            codeToQueue = string.format('task.spawn(function() repeat task.wait(0.4) until game:IsLoaded(); loadstring(game:HttpGet(%q))() end)', custom)
+            codeToQueue = string.format('spawn(function() repeat wait(0.4) until game:IsLoaded(); loadstring(game:HttpGet(%q))() end)', custom)
         else
             codeToQueue = custom
         end
     elseif typeof(isfile) == "function" and typeof(readfile) == "function" then
         if isfile("RHub_Market.lua") then
-            codeToQueue = 'task.spawn(function() repeat task.wait(0.4) until game:IsLoaded(); loadstring(readfile("RHub_Market.lua"))() end)'
+            codeToQueue = 'spawn(function() repeat wait(0.4) until game:IsLoaded(); loadstring(readfile("RHub_Market.lua"))() end)'
         elseif isfile("R-HUB/RHub_Market.lua") then
-            codeToQueue = 'task.spawn(function() repeat task.wait(0.4) until game:IsLoaded(); loadstring(readfile("R-HUB/RHub_Market.lua"))() end)'
+            codeToQueue = 'spawn(function() repeat wait(0.4) until game:IsLoaded(); loadstring(readfile("R-HUB/RHub_Market.lua"))() end)'
         end
     end
 
@@ -1088,7 +1088,7 @@ local function performServerHop()
         pcall(function() TeleportService:Teleport(game.PlaceId, LocalPlayer) end)
     end
 
-    task.delay(8, function()
+    delay(8, function()
         isHopping = false
     end)
 end
@@ -1114,11 +1114,11 @@ local function ensureBoothStep()
             local equipRE = skinSvc and skinSvc:FindFirstChild("Equip")
             if equipRE then
                 pcall(function() equipRE:FireServer("Default") end)
-                task.wait(0.15)
+                wait(0.15)
             end
         end
         teleportNearBooth(best.Model)
-        task.wait(0.35)
+        wait(0.35)
         ClaimBoothRE:FireServer(best.Model)
 
         local deadline = os.clock() + 3.5
@@ -1127,7 +1127,7 @@ local function ensureBoothStep()
                 addTxLog("INFO", "Berhasil claim booth barisan " .. rowLabel)
                 return true
             end
-            task.wait(0.2)
+            wait(0.2)
         end
         return getMyBoothUUID() ~= nil
     elseif State.Config.AutoMoveToFront then
@@ -1140,13 +1140,13 @@ local function ensureBoothStep()
                 local unclaimDeadline = os.clock() + 3.0
                 while State.Running and os.clock() < unclaimDeadline do
                     if not getMyBoothUUID() then break end
-                    task.wait(0.15)
+                    wait(0.15)
                 end
-                task.wait(0.25)
+                wait(0.25)
                 if not State.Running then return false end
 
                 teleportNearBooth(emptyFront.Model)
-                task.wait(0.35)
+                wait(0.35)
                 ClaimBoothRE:FireServer(emptyFront.Model)
 
                 local claimDeadline = os.clock() + 3.5
@@ -1155,7 +1155,7 @@ local function ensureBoothStep()
                         addTxLog("INFO", "Pindah otomatis ke booth barisan Depan!")
                         return true
                     end
-                    task.wait(0.2)
+                    wait(0.2)
                 end
             end
         end
@@ -1218,9 +1218,9 @@ local function autoSellStep()
                 end)
                 if okCall and res then
                     -- Successfully listed
-                    task.wait(delaySec)
+                    wait(delaySec)
                 else
-                    task.wait(0.25)
+                    wait(0.25)
                 end
                 break
             end
@@ -1284,7 +1284,7 @@ local function autoBuyStep()
                                         local bm = boothsFolder and boothsFolder:FindFirstChild(boothUUID)
                                         if bm then
                                             teleportNearBooth(bm)
-                                            task.wait(0.25)
+                                            wait(0.25)
                                         end
                                     end
                                     local okBuy, resBuy = pcall(function()
@@ -1293,7 +1293,7 @@ local function autoBuyStep()
                                     if okBuy and resBuy then
                                         RecentSelfPurchases[listingUUID] = os.clock()
                                     end
-                                    task.wait(delaySec)
+                                    wait(delaySec)
                                     break
                                 end
                             end
@@ -1311,7 +1311,7 @@ local function updateStartStopVisuals()
     if State.Running then
         StartBtn.BackgroundColor3 = THEME.Accent
         StartBtn.TextColor3 = THEME.TextDark
-        StartBtn.Text = "⚡ ON (RUNNING)"
+        StartBtn.Text = "* ON (RUNNING)"
         if StartStroke then
             StartStroke.Color = THEME.AccentBright
             StartStroke.Thickness = 1.5
@@ -1325,7 +1325,7 @@ local function updateStartStopVisuals()
     else
         StartBtn.BackgroundColor3 = THEME.BgDimBtn
         StartBtn.TextColor3 = THEME.TextMuted
-        StartBtn.Text = "⚡ ON (START)"
+        StartBtn.Text = "* ON (START)"
         if StartStroke then
             StartStroke.Color = THEME.Border
             StartStroke.Thickness = 1
@@ -1352,12 +1352,12 @@ local function startMarket()
     updateStartStopVisuals()
     setStatus("Memulai R-HUB Market...")
 
-    task.spawn(function()
+    spawn(function()
         while State.Running do
             local ok, err = pcall(function()
                 if not isInTradeWorld() then
                     setStatus("Bukan di Trade World! Silakan masuk Trade World")
-                    task.wait(2)
+                    wait(2)
                     return
                 end
 
@@ -1380,7 +1380,7 @@ local function startMarket()
                     if idleSec >= hopSec then
                         addTxLog("INFO", string.format("Tidak ada penjualan selama %d menit -> Hop Server!", math.floor(hopSec / 60)))
                         performServerHop()
-                        task.wait(5)
+                        wait(5)
                         return
                     end
                 end
@@ -1389,9 +1389,9 @@ local function startMarket()
             if not ok then
                 warn("[R-HUB Market] Loop Error:", err)
                 setStatus("Error: " .. tostring(err))
-                task.wait(1.5)
+                wait(1.5)
             end
-            task.wait(0.8)
+            wait(0.8)
         end
         setStatus("OFF / IDLE")
     end)
@@ -1692,7 +1692,7 @@ local MinimizeBtn = create("TextButton", {
     Position = UDim2.new(1, -34, 0, 6),
     BackgroundColor3 = THEME.BgCard,
     Font = Enum.Font.GothamBold,
-    Text = "−",
+    Text = "-",
     TextSize = 16,
     TextColor3 = THEME.TextPrimary,
     Parent = Header,
@@ -1845,7 +1845,7 @@ local ModalClose = create("TextButton", {
     Position = UDim2.new(1, -30, 0, 8),
     BackgroundColor3 = THEME.BgCard,
     Font = Enum.Font.GothamBold,
-    Text = "✕",
+    Text = "X",
     TextSize = 12,
     TextColor3 = THEME.TextPrimary,
     ZIndex = 32,
@@ -1884,7 +1884,6 @@ local ManualLabel = create("TextLabel", {
     Parent = ModalBox,
 })
 local CustomItemInput = create("TextBox", {
-    Position = UDim2.fromOffset(12, 76),
     Position = UDim2.fromOffset(12, 68),
     BackgroundColor3 = THEME.BgInput,
     Font = Enum.Font.Gotham,
@@ -2119,7 +2118,7 @@ StartBtn = create("TextButton", {
     Position = UDim2.fromOffset(0, 3),
     BackgroundColor3 = THEME.BgDimBtn,
     Font = Enum.Font.GothamBlack,
-    Text = "⚡ ON (START)",
+    Text = "* ON (START)",
     TextSize = 11,
     TextColor3 = THEME.TextMuted,
     Parent = BottomBar,
@@ -2252,7 +2251,7 @@ local function buildAutoSellTab()
         Position = UDim2.fromOffset(8, 6),
         BackgroundColor3 = State.Config.AutoSell and THEME.Accent or THEME.BgInput,
         Font = Enum.Font.GothamBold,
-        Text = State.Config.AutoSell and "✓ Auto Sell: ON" or "✗ Auto Sell: OFF",
+        Text = State.Config.AutoSell and "OK Auto Sell: ON" or "X Auto Sell: OFF",
         TextSize = 10,
         TextColor3 = State.Config.AutoSell and THEME.TextDark or THEME.TextSecondary,
         Parent = formCard,
@@ -2263,7 +2262,7 @@ local function buildAutoSellTab()
         saveConfig()
         autoSellToggle.BackgroundColor3 = State.Config.AutoSell and THEME.Accent or THEME.BgInput
         autoSellToggle.TextColor3 = State.Config.AutoSell and THEME.TextDark or THEME.TextSecondary
-        autoSellToggle.Text = State.Config.AutoSell and "✓ Auto Sell: ON" or "✗ Auto Sell: OFF"
+        autoSellToggle.Text = State.Config.AutoSell and "OK Auto Sell: ON" or "X Auto Sell: OFF"
     end)
 
     local draftCategory = "Pet"
@@ -2288,7 +2287,7 @@ local function buildAutoSellTab()
         Position = UDim2.fromOffset(214, 6),
         BackgroundColor3 = THEME.BgInput,
         Font = Enum.Font.GothamBold,
-        Text = "Select Pet/Fruit... ▼",
+        Text = "Select Pet/Fruit... v",
         TextSize = 10,
         TextColor3 = THEME.TextPrimary,
         TextTruncate = Enum.TextTruncate.AtEnd,
@@ -2331,12 +2330,12 @@ local function buildAutoSellTab()
         if draftCategory == "Pet" then
             draftCategory = "Holdable"
             catBtn.Text = "Type: Fruit"
-            pickItemBtn.Text = "Pilih Buah / Plant... ▼"
+            pickItemBtn.Text = "Pilih Buah / Plant... v"
             draftItemName = ""
         else
             draftCategory = "Pet"
             catBtn.Text = "Type: Pet"
-            pickItemBtn.Text = "Pilih Pet... ▼"
+            pickItemBtn.Text = "Pilih Pet... v"
             draftItemName = ""
         end
     end)
@@ -2348,7 +2347,7 @@ local function buildAutoSellTab()
                 draftCategory = chosenCat
                 catBtn.Text = (chosenCat == "Pet") and "Type: Pet" or "Type: Fruit"
             end
-            pickItemBtn.Text = chosenName .. " ▼"
+            pickItemBtn.Text = chosenName .. " v"
         end)
     end)
 
@@ -2632,7 +2631,7 @@ local function buildAutoBuyTab()
         Position = UDim2.fromOffset(8, 6),
         BackgroundColor3 = State.Config.AutoBuy and THEME.Accent or THEME.BgInput,
         Font = Enum.Font.GothamBold,
-        Text = State.Config.AutoBuy and "✓ Auto Buy: ON" or "✗ Auto Buy: OFF",
+        Text = State.Config.AutoBuy and "OK Auto Buy: ON" or "X Auto Buy: OFF",
         TextSize = 10,
         TextColor3 = State.Config.AutoBuy and THEME.TextDark or THEME.TextSecondary,
         Parent = formCard,
@@ -2643,7 +2642,7 @@ local function buildAutoBuyTab()
         saveConfig()
         autoBuyToggle.BackgroundColor3 = State.Config.AutoBuy and THEME.Accent or THEME.BgInput
         autoBuyToggle.TextColor3 = State.Config.AutoBuy and THEME.TextDark or THEME.TextSecondary
-        autoBuyToggle.Text = State.Config.AutoBuy and "✓ Auto Buy: ON" or "✗ Auto Buy: OFF"
+        autoBuyToggle.Text = State.Config.AutoBuy and "OK Auto Buy: ON" or "X Auto Buy: OFF"
     end)
 
     local tpBuyToggle = create("TextButton", {
@@ -2651,7 +2650,7 @@ local function buildAutoBuyTab()
         Position = UDim2.fromOffset(132, 6),
         BackgroundColor3 = State.Config.TeleportOnBuy and THEME.Accent or THEME.BgInput,
         Font = Enum.Font.GothamBold,
-        Text = State.Config.TeleportOnBuy and "✓ TP Buy" or "✗ TP Buy",
+        Text = State.Config.TeleportOnBuy and "OK TP Buy" or "X TP Buy",
         TextSize = 10,
         TextColor3 = State.Config.TeleportOnBuy and THEME.TextDark or THEME.TextSecondary,
         Parent = formCard,
@@ -2662,7 +2661,7 @@ local function buildAutoBuyTab()
         saveConfig()
         tpBuyToggle.BackgroundColor3 = State.Config.TeleportOnBuy and THEME.Accent or THEME.BgInput
         tpBuyToggle.TextColor3 = State.Config.TeleportOnBuy and THEME.TextDark or THEME.TextSecondary
-        tpBuyToggle.Text = State.Config.TeleportOnBuy and "✓ TP Buy" or "✗ TP Buy"
+        tpBuyToggle.Text = State.Config.TeleportOnBuy and "OK TP Buy" or "X TP Buy"
     end)
 
     local buyCategory = "Pet"
@@ -2674,7 +2673,7 @@ local function buildAutoBuyTab()
         Position = UDim2.fromOffset(230, 6),
         BackgroundColor3 = THEME.BgInput,
         Font = Enum.Font.GothamBold,
-        Text = "Target: ALL (Pilih Item...) ▼",
+        Text = "Target: ALL (Pilih Item...) v",
         TextSize = 10,
         TextColor3 = THEME.TextPrimary,
         TextTruncate = Enum.TextTruncate.AtEnd,
@@ -2717,7 +2716,7 @@ local function buildAutoBuyTab()
         openItemPickerModal("Any", function(chosenName, chosenCat)
             buyTargetName = chosenName
             buyCategory = chosenCat
-            pickBuyBtn.Text = string.format("[%s] %s ▼", chosenCat == "Pet" and "PET" or (chosenCat == "Holdable" and "FRUIT" or "ALL"), chosenName)
+            pickBuyBtn.Text = string.format("[%s] %s v", chosenCat == "Pet" and "PET" or (chosenCat == "Holdable" and "FRUIT" or "ALL"), chosenName)
         end)
     end)
 
@@ -3056,7 +3055,7 @@ local function buildBoothHopTab()
             Position = UDim2.new(xScale, xOff, 0, y),
             BackgroundColor3 = State.Config[cfgKey] and THEME.Accent or THEME.BgInput,
             Font = Enum.Font.GothamBold,
-            Text = (State.Config[cfgKey] and "✓ " or "✗ ") .. label,
+            Text = (State.Config[cfgKey] and "OK " or "X ") .. label,
             TextSize = 10,
             TextColor3 = State.Config[cfgKey] and THEME.TextDark or THEME.TextSecondary,
             Parent = parent,
@@ -3067,7 +3066,7 @@ local function buildBoothHopTab()
             saveConfig()
             btn.BackgroundColor3 = State.Config[cfgKey] and THEME.Accent or THEME.BgInput
             btn.TextColor3 = State.Config[cfgKey] and THEME.TextDark or THEME.TextSecondary
-            btn.Text = (State.Config[cfgKey] and "✓ " or "✗ ") .. label
+            btn.Text = (State.Config[cfgKey] and "OK " or "X ") .. label
         end)
         return btn
     end
@@ -3104,7 +3103,7 @@ local function buildBoothHopTab()
     addCorner(claimNowBtn, 6)
     addStroke(claimNowBtn, THEME.AccentDim, 1)
     claimNowBtn.MouseButton1Click:Connect(function()
-        task.spawn(function()
+        spawn(function()
             local prev = State.Running
             State.Running = true
             ensureBoothStep()
@@ -3163,7 +3162,7 @@ local function buildBoothHopTab()
         Position = UDim2.fromOffset(170, 76),
         BackgroundColor3 = Color3.fromRGB(28, 44, 64),
         Font = Enum.Font.GothamBold,
-        Text = "🌐 Hop Server Now",
+        Text = "[*] Hop Server Now",
         TextSize = 10,
         TextColor3 = THEME.Blue,
         Parent = hopCard,
@@ -3171,7 +3170,7 @@ local function buildBoothHopTab()
     addCorner(hopNowBtn, 6)
     addStroke(hopNowBtn, THEME.Blue, 1)
     hopNowBtn.MouseButton1Click:Connect(function()
-        task.spawn(performServerHop)
+        spawn(performServerHop)
     end)
 
     local resetTimerBtn = create("TextButton", {
@@ -3300,7 +3299,7 @@ local function buildInventoryTab()
                     Position = UDim2.fromOffset(8, 0),
                     BackgroundTransparency = 1,
                     Font = Enum.Font.GothamBold,
-                    Text = (it.IsFavorite and "❤ " or "") .. label,
+                    Text = (it.IsFavorite and "* " or "") .. label,
                     TextSize = 10,
                     TextColor3 = it.IsFavorite and THEME.Red or THEME.TextPrimary,
                     TextXAlignment = Enum.TextXAlignment.Left,
