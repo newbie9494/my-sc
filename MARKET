@@ -351,7 +351,7 @@ end
 local function getMyListingCount()
     local cnt = 0
     for _ in pairs(getMyListingsMap()) do
-        cnt += 1
+        cnt = cnt + 1
     end
     return cnt
 end
@@ -386,10 +386,10 @@ local function getPetWeightFromData(petEntry)
             return PetUtilities:CalculateWeight(bw, lvl, petEntry.PetType)
         end)
         if ok and type(w) == "number" then
-            return math.round(w * 100) / 100
+            return math.floor((w * 100) + 0.5) / 100
         end
     end
-    return math.round((bw + bw * 0.1 * lvl) * 100) / 100
+    return math.floor(((bw + bw * 0.1 * lvl) * 100) + 0.5) / 100
 end
 
 local function getHoldableWeightFromData(itemData)
@@ -404,7 +404,7 @@ local function getHoldableWeightFromData(itemData)
         end
     end
     local mult = tonumber(itemData.WeightMultiplier) or 1
-    return math.round((baseW * mult) * 100) / 100
+    return math.floor(((baseW * mult) * 100) + 0.5) / 100
 end
 
 local function getHoldableMutationsText(itemData)
@@ -465,9 +465,9 @@ local function getBoothCenterAndPortal()
         for _, m in ipairs(boothsFolder:GetChildren()) do
             local ok, cf = pcall(function() return m:GetPivot() end)
             if ok and cf then
-                sumX += cf.Position.X
-                sumZ += cf.Position.Z
-                count += 1
+                sumX = sumX + cf.Position.X
+                sumZ = sumZ + cf.Position.Z
+                count = count + 1
             end
         end
     end
@@ -744,8 +744,8 @@ local function handleTransaction(tx)
 
     if isSeller then
         State.Session.LastSaleTime = os.clock()
-        State.Session.TotalSold += 1
-        State.Session.TokensEarned += price
+        State.Session.TotalSold = State.Session.TotalSold + 1
+        State.Session.TokensEarned = State.Session.TokensEarned + price
         local buyerName = (tx.buyer and tx.buyer.username) or "?"
         addTxLog("SOLD", string.format("%s terjual ke @%s (%s Tokens)", friendly, buyerName, formatComma(price)))
         if State.Config.WebhookEnabled and State.Config.WebhookSold then
@@ -759,8 +759,8 @@ local function handleTransaction(tx)
             end)
         end
     elseif isBuyer then
-        State.Session.TotalBought += 1
-        State.Session.TokensSpent += price
+        State.Session.TotalBought = State.Session.TotalBought + 1
+        State.Session.TokensSpent = State.Session.TokensSpent + price
         local sellerName = (tx.seller and tx.seller.username) or "?"
         addTxLog("BOUGHT", string.format("Beli %s dari @%s (%s Tokens)", friendly, sellerName, formatComma(price)))
         if State.Config.WebhookEnabled and State.Config.WebhookBought then
@@ -1871,9 +1871,40 @@ local ModalSearch = create("TextBox", {
 addCorner(ModalSearch, 6)
 addStroke(ModalSearch, THEME.Border, 1)
 
+local CustomItemInput = create("TextBox", {
+    Size = UDim2.new(1, -24, 0, 26),
+    Position = UDim2.fromOffset(12, 68),
+    BackgroundColor3 = THEME.BgInput,
+    Font = Enum.Font.Gotham,
+    PlaceholderText = "Ketik nama item secara manual...",
+    PlaceholderColor3 = THEME.TextMuted,
+    Text = "",
+    TextSize = 11,
+    TextColor3 = THEME.TextPrimary,
+    ClearTextOnFocus = false,
+    ZIndex = 32,
+    Parent = ModalBox,
+})
+addCorner(CustomItemInput, 6)
+addStroke(CustomItemInput, THEME.Border, 1)
+
+local CustomItemBtn = create("TextButton", {
+    Size = UDim2.new(0, 70, 0, 26),
+    Position = UDim2.new(1, -82, 0, 68),
+    BackgroundColor3 = THEME.BgCard,
+    Font = Enum.Font.GothamBold,
+    Text = "Gunakan Custom",
+    TextSize = 10,
+    TextColor3 = THEME.TextPrimary,
+    ZIndex = 32,
+    Parent = ModalBox,
+})
+addCorner(CustomItemBtn, 6)
+addStroke(CustomItemBtn, THEME.Border, 1)
+
 local ModalScroll = create("ScrollingFrame", {
-    Size = UDim2.new(1, -24, 1, -78),
-    Position = UDim2.fromOffset(12, 70),
+    Size = UDim2.new(1, -24, 1, -112),
+    Position = UDim2.fromOffset(12, 102),
     BackgroundTransparency = 1,
     BorderSizePixel = 0,
     ScrollBarThickness = 4,
@@ -1891,6 +1922,7 @@ end)
 
 local function openItemPickerModal(categoryFilter, onPicked)
     ModalSearch.Text = ""
+    CustomItemInput.Text = ""
     local seen = {}
     local items = {}
 
@@ -1993,6 +2025,17 @@ local function openItemPickerModal(categoryFilter, onPicked)
         renderModal()
     end)
     renderModal()
+
+    CustomItemBtn.MouseButton1Click:Connect(function()
+        local customName = tostring(CustomItemInput.Text or ""):gsub("^%s+", ""):gsub("%s+$", "")
+        if customName == "" then
+            setStatus("Masukkan nama item terlebih dahulu!")
+            return
+        end
+        ModalOverlay.Visible = false
+        onPicked(customName, categoryFilter)
+    end)
+
     ModalOverlay.Visible = true
 end
 
@@ -2183,6 +2226,7 @@ local function buildAutoSellTab()
 
     local draftCategory = "Pet"
     local draftItemName = "Mimic Octopus"
+    local editingSellIdx = nil -- index aturan yang sedang diedit, nil = tambah baru
 
     local catBtn = create("TextButton", {
         Size = UDim2.fromOffset(72, 24),
@@ -2339,6 +2383,18 @@ local function buildAutoSellTab()
                 Parent = row,
             })
 
+            local editBtn = create("TextButton", {
+                Size = UDim2.fromOffset(22, 22),
+                Position = UDim2.new(1, -54, 0, 5),
+                BackgroundColor3 = THEME.BgCard,
+                Font = Enum.Font.GothamBold,
+                Text = "✎",
+                TextSize = 11,
+                TextColor3 = THEME.Accent,
+                Parent = row,
+            })
+            addCorner(editBtn, 5)
+
             local delBtn = create("TextButton", {
                 Size = UDim2.fromOffset(22, 22),
                 Position = UDim2.new(1, -27, 0, 5),
@@ -2351,6 +2407,23 @@ local function buildAutoSellTab()
             })
             addCorner(delBtn, 5)
 
+            editBtn.MouseButton1Click:Connect(function()
+                draftCategory = r.Category or "Pet"
+                draftItemName = r.ItemName or ""
+                editingSellIdx = idx
+
+                catBtn.Text = (draftCategory == "Pet") and "Type: Pet" or "Type: Fruit"
+                pickItemBtn.Text = draftItemName .. " ▼"
+                wMinBox.Text = tostring(r.WeightMin or 0)
+                wMaxBox.Text = tostring(r.WeightMax or 9999)
+                aMinBox.Text = tostring(r.AgeMin or 1)
+                aMaxBox.Text = tostring(r.AgeMax or 999)
+                priceBox.Text = tostring(r.Price or 10)
+                saveRuleBtn.Text = "🔄 Update Aturan Jualan"
+                saveRuleBtn.BackgroundColor3 = THEME.Blue
+                setStatus("Edit aturan: " .. draftItemName .. ". Ubah nilai lalu klik Update.")
+            end)
+
             toggleBtn.MouseButton1Click:Connect(function()
                 r.Enabled = not r.Enabled
                 saveConfig()
@@ -2358,6 +2431,7 @@ local function buildAutoSellTab()
             end)
             delBtn.MouseButton1Click:Connect(function()
                 table.remove(State.Config.SellRules, idx)
+                if editingSellIdx == idx then editingSellIdx = nil end
                 saveConfig()
                 renderSellRules()
             end)
@@ -2376,7 +2450,7 @@ local function buildAutoSellTab()
         local aMax = math.max(aMin, math.floor(parseNum(aMaxBox.Text, 999)))
         local price = math.max(1, math.floor(parseNum(priceBox.Text, 10)))
 
-        table.insert(State.Config.SellRules, {
+        local ruleData = {
             Enabled = true,
             Category = draftCategory,
             ItemName = itemName,
@@ -2385,10 +2459,20 @@ local function buildAutoSellTab()
             AgeMin = aMin,
             AgeMax = aMax,
             Price = price,
-        })
+        }
+
+        if editingSellIdx then
+            State.Config.SellRules[editingSellIdx] = ruleData
+            editingSellIdx = nil
+            saveRuleBtn.Text = "+ Save & Tambah ke List Jualan"
+            saveRuleBtn.BackgroundColor3 = THEME.Accent
+            setStatus("Aturan jualan diupdate: " .. itemName)
+        else
+            table.insert(State.Config.SellRules, ruleData)
+            setStatus("Rule jualan disimpan: " .. itemName .. " @ " .. formatComma(price))
+        end
         saveConfig()
         renderSellRules()
-        setStatus("Rule jualan disimpan: " .. itemName .. " @ " .. formatComma(price))
     end)
 
     OnRulesChangedCallback = renderSellRules
@@ -2450,6 +2534,7 @@ local function buildAutoBuyTab()
 
     local buyCategory = "Pet"
     local buyTargetName = "ALL"
+    local editingBuyIdx = nil -- index aturan beli yang sedang diedit, nil = tambah baru
 
     local pickBuyBtn = create("TextButton", {
         Size = UDim2.new(1, -238, 0, 24),
@@ -2575,6 +2660,18 @@ local function buildAutoBuyTab()
                 Parent = row,
             })
 
+            local editBtn = create("TextButton", {
+                Size = UDim2.fromOffset(22, 22),
+                Position = UDim2.new(1, -54, 0, 5),
+                BackgroundColor3 = THEME.BgCard,
+                Font = Enum.Font.GothamBold,
+                Text = "✎",
+                TextSize = 11,
+                TextColor3 = THEME.Accent,
+                Parent = row,
+            })
+            addCorner(editBtn, 5)
+
             local delBtn = create("TextButton", {
                 Size = UDim2.fromOffset(22, 22),
                 Position = UDim2.new(1, -27, 0, 5),
@@ -2587,6 +2684,22 @@ local function buildAutoBuyTab()
             })
             addCorner(delBtn, 5)
 
+            editBtn.MouseButton1Click:Connect(function()
+                buyCategory = r.Category or "Pet"
+                buyTargetName = r.ItemName or "ALL"
+                editingBuyIdx = idx
+
+                pickBuyBtn.Text = string.format("[%s] %s ▼", buyCategory == "Pet" and "PET" or (buyCategory == "Holdable" and "FRUIT" or "ALL"), buyTargetName)
+                bwMinBox.Text = tostring(r.WeightMin or 0)
+                bwMaxBox.Text = tostring(r.WeightMax or 9999)
+                baMinBox.Text = tostring(r.AgeMin or 1)
+                baMaxBox.Text = tostring(r.AgeMax or 999)
+                maxPriceBox.Text = tostring(r.MaxPrice or 1)
+                addBuyBtn.Text = "🔄 Update Target Beli"
+                addBuyBtn.BackgroundColor3 = THEME.Blue
+                setStatus("Edit target beli: " .. buyTargetName .. ". Ubah nilai lalu klik Update.")
+            end)
+
             toggleBtn.MouseButton1Click:Connect(function()
                 r.Enabled = not r.Enabled
                 saveConfig()
@@ -2594,6 +2707,7 @@ local function buildAutoBuyTab()
             end)
             delBtn.MouseButton1Click:Connect(function()
                 table.remove(State.Config.BuyRules, idx)
+                if editingBuyIdx == idx then editingBuyIdx = nil end
                 saveConfig()
                 renderBuyRules()
             end)
@@ -2607,7 +2721,7 @@ local function buildAutoBuyTab()
         local aMax = math.max(aMin, math.floor(parseNum(baMaxBox.Text, 999)))
         local maxP = math.max(1, math.floor(parseNum(maxPriceBox.Text, 50)))
 
-        table.insert(State.Config.BuyRules, {
+        local ruleData = {
             Enabled = true,
             Category = buyCategory,
             ItemName = buyTargetName ~= "" and buyTargetName or "ALL",
@@ -2616,10 +2730,20 @@ local function buildAutoBuyTab()
             AgeMin = aMin,
             AgeMax = aMax,
             MaxPrice = maxP,
-        })
+        }
+
+        if editingBuyIdx then
+            State.Config.BuyRules[editingBuyIdx] = ruleData
+            editingBuyIdx = nil
+            addBuyBtn.Text = "+ Tambah Target Auto Buy"
+            addBuyBtn.BackgroundColor3 = THEME.Accent
+            setStatus("Target beli diupdate: " .. tostring(buyTargetName))
+        else
+            table.insert(State.Config.BuyRules, ruleData)
+            setStatus("Target Auto Buy disimpan: " .. tostring(buyTargetName) .. " <= " .. formatComma(maxP))
+        end
         saveConfig()
         renderBuyRules()
-        setStatus("Target Auto Buy disimpan: " .. tostring(buyTargetName) .. " <= " .. formatComma(maxP))
     end)
 
     renderBuyRules()
@@ -2899,7 +3023,7 @@ local function buildInventoryTab()
                 it.Type == "Pet" and (" | Age " .. tostring(it.Age)) or ""
             )
             if q == "" or string.find(string.lower(label), q, 1, true) then
-                shown += 1
+                shown = shown + 1
                 if shown > 150 then break end
                 local row = create("Frame", {
                     Size = UDim2.new(1, -6, 0, 28),
@@ -3399,3 +3523,15 @@ if State.Config.WasRunning and State.Config.AutoResumeAfterHop then
         startMarket()
     end)
 end
+
+
+
+
+
+
+
+
+
+
+
+
