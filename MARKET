@@ -210,8 +210,8 @@ local State = {
         AutoResumeAfterHop = true,
         WasRunning = false,
         -- Webhook & Misc
-        AutoRejoin = false,
-        WebhookEnabled = false,
+        AutoRejoin = true,
+        WebhookEnabled = true,
         WebhookUrl = "",
         WebhookSold = true,
         WebhookBought = true,
@@ -276,6 +276,13 @@ local function loadConfig()
 end
 
 loadConfig()
+-- These utilities are intentionally always enabled; ignore older saved OFF values.
+State.AntiAfk = true
+State.Config.AutoRejoin = true
+State.Config.WebhookEnabled = true
+State.Config.WebhookSold = true
+State.Config.WebhookBought = true
+State.Config.WebhookDisconnect = true
 
 --// General Helpers
 local function parseNum(str, fallback)
@@ -3579,24 +3586,16 @@ local function buildMiscTab()
         Parent = serverCard,
     })
 
-    local afkBtn = create("TextButton", {
+    create("TextLabel", {
         Size = UDim2.new(1, -20, 0, 26),
         Position = UDim2.fromOffset(10, 34),
-        BackgroundColor3 = State.AntiAfk and THEME.Accent or THEME.BgInput,
+        BackgroundColor3 = THEME.BgInput,
         Font = Enum.Font.GothamBold,
-        Text = State.AntiAfk and "OK Anti-AFK (Active)" or "X Anti-AFK (Off)",
+        Text = "Anti-AFK: ALWAYS ON",
         TextSize = 11,
-        TextColor3 = State.AntiAfk and THEME.TextDark or THEME.TextSecondary,
+        TextColor3 = THEME.Green,
         Parent = serverCard,
     })
-    addCorner(afkBtn, 6)
-    afkBtn.MouseButton1Click:Connect(function()
-        State.AntiAfk = not State.AntiAfk
-        saveConfig()
-        afkBtn.BackgroundColor3 = State.AntiAfk and THEME.Accent or THEME.BgInput
-        afkBtn.TextColor3 = State.AntiAfk and THEME.TextDark or THEME.TextSecondary
-        afkBtn.Text = State.AntiAfk and "OK Anti-AFK (Active)" or "X Anti-AFK (Off)"
-    end)
 
     -- Exact R-HUB Auto Hatch Anti-AFK mechanism
     LocalPlayer.Idled:Connect(function()
@@ -3631,24 +3630,16 @@ local function buildMiscTab()
         end)
     end)
 
-    local autoRejoinBtn = create("TextButton", {
+    create("TextLabel", {
         Size = UDim2.new(0.48, -12, 0, 28),
         Position = UDim2.new(0.5, 2, 0, 68),
-        BackgroundColor3 = State.Config.AutoRejoin and THEME.Accent or THEME.BgInput,
+        BackgroundColor3 = THEME.BgInput,
         Font = Enum.Font.GothamBold,
-        Text = (State.Config.AutoRejoin and "OK " or "X ") .. "Auto-Rejoin Kick/DC",
-        TextSize = 10,
-        TextColor3 = State.Config.AutoRejoin and THEME.TextDark or THEME.TextSecondary,
+        Text = "Auto-Rejoin: ALWAYS ON",
+        TextSize = 9,
+        TextColor3 = THEME.Green,
         Parent = serverCard,
     })
-    addCorner(autoRejoinBtn, 6)
-    autoRejoinBtn.MouseButton1Click:Connect(function()
-        State.Config.AutoRejoin = not State.Config.AutoRejoin
-        saveConfig()
-        autoRejoinBtn.BackgroundColor3 = State.Config.AutoRejoin and THEME.Accent or THEME.BgInput
-        autoRejoinBtn.TextColor3 = State.Config.AutoRejoin and THEME.TextDark or THEME.TextSecondary
-        autoRejoinBtn.Text = (State.Config.AutoRejoin and "OK " or "X ") .. "Auto-Rejoin Kick/DC"
-    end)
 
     local tpTradeWorldBtn = create("TextButton", {
         Size = UDim2.new(1, -20, 0, 26),
@@ -3713,25 +3704,16 @@ local function buildMiscTab()
         saveConfig()
     end)
 
-    local whToggleBtn = create("TextButton", {
+    create("TextLabel", {
         Size = UDim2.new(0.48, -12, 0, 26),
         Position = UDim2.fromOffset(10, 64),
-        BackgroundColor3 = State.Config.WebhookEnabled and THEME.Accent or THEME.BgInput,
+        BackgroundColor3 = THEME.BgInput,
         Font = Enum.Font.GothamBold,
-        Text = State.Config.WebhookEnabled and "OK Webhook: ON" or "X Webhook: OFF",
+        Text = "Webhook: ALWAYS ON",
         TextSize = 10,
-        TextColor3 = State.Config.WebhookEnabled and THEME.TextDark or THEME.TextSecondary,
+        TextColor3 = THEME.Green,
         Parent = whCard,
     })
-    addCorner(whToggleBtn, 6)
-    whToggleBtn.MouseButton1Click:Connect(function()
-        State.Config.WebhookEnabled = not State.Config.WebhookEnabled
-        State.Config.WebhookUrl = tostring(whUrlBox.Text or "")
-        saveConfig()
-        whToggleBtn.BackgroundColor3 = State.Config.WebhookEnabled and THEME.Accent or THEME.BgInput
-        whToggleBtn.TextColor3 = State.Config.WebhookEnabled and THEME.TextDark or THEME.TextSecondary
-        whToggleBtn.Text = State.Config.WebhookEnabled and "OK Webhook: ON" or "X Webhook: OFF"
-    end)
 
     local whTestBtn = create("TextButton", {
         Size = UDim2.new(0.48, -12, 0, 26),
@@ -3767,36 +3749,24 @@ local function buildMiscTab()
         end)
     end)
 
-    local function makeWhSubToggle(xScale, xOff, wScale, wOff, label, cfgKey)
-        local b = create("TextButton", {
-            Size = UDim2.new(wScale, wOff, 0, 24),
-            Position = UDim2.new(xScale, xOff, 0, 96),
-            BackgroundColor3 = State.Config[cfgKey] and THEME.Accent or THEME.BgInput,
-            Font = Enum.Font.GothamBold,
-            Text = (State.Config[cfgKey] and "OK " or "X ") .. label,
-            TextSize = 9,
-            TextColor3 = State.Config[cfgKey] and THEME.TextDark or THEME.TextSecondary,
-            Parent = whCard,
-        })
-        addCorner(b, 5)
-        b.MouseButton1Click:Connect(function()
-            State.Config[cfgKey] = not State.Config[cfgKey]
-            saveConfig()
-            b.BackgroundColor3 = State.Config[cfgKey] and THEME.Accent or THEME.BgInput
-            b.TextColor3 = State.Config[cfgKey] and THEME.TextDark or THEME.TextSecondary
-            b.Text = (State.Config[cfgKey] and "OK " or "X ") .. label
-        end)
-    end
-    makeWhSubToggle(0, 10, 0.32, -8, "Sold", "WebhookSold")
-    makeWhSubToggle(0.33, 4, 0.32, -8, "Bought", "WebhookBought")
-    makeWhSubToggle(0.66, 0, 0.33, -10, "Disconnect", "WebhookDisconnect")
+    create("TextLabel", {
+        Size = UDim2.new(1, -20, 0, 24),
+        Position = UDim2.fromOffset(10, 96),
+        BackgroundTransparency = 1,
+        Font = Enum.Font.GothamBold,
+        Text = "SOLD: ON     BOUGHT: ON     DISCONNECT: ON",
+        TextSize = 9,
+        TextColor3 = THEME.Green,
+        TextXAlignment = Enum.TextXAlignment.Center,
+        Parent = whCard,
+    })
 
     create("TextLabel", {
         Size = UDim2.new(1, -20, 0, 22),
-        Position = UDim2.fromOffset(10, 126),
+        Position = UDim2.fromOffset(10, 122),
         BackgroundTransparency = 1,
         Font = Enum.Font.Gotham,
-        Text = "Mengirim embed Discord saat ada penjualan, pembelian, atau saat disconnect.",
+        Text = "Isi URL webhook Discord agar notifikasi dapat dikirim.",
         TextSize = 9,
         TextColor3 = THEME.TextSecondary,
         TextXAlignment = Enum.TextXAlignment.Left,
