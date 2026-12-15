@@ -205,9 +205,10 @@ local State = {
         -- Hop Server
         AutoHopEnabled = false,
         HopMinutes = 10,
+        HopMinPlayers = 5,
+        HopMaxPlayers = 25,
         AutoResumeAfterHop = true,
         WasRunning = false,
-        HopBootstrapCode = "", -- Optional loadstring URL or custom Lua to queue on teleport
         -- Webhook & Misc
         AutoRejoin = false,
         WebhookEnabled = false,
@@ -1031,31 +1032,19 @@ local function saveVisitedServer(jobId)
     end)
 end
 
+local DEFAULT_HOP_SCRIPT_URL = "https://raw.githubusercontent.com/newbie9494/my-sc/refs/heads/main/MARKET"
+
 local function queueScriptForNextServer()
     local qFn = getQueueOnTeleportFn()
     if not qFn then
         return false, "Executor tidak memiliki queue_on_teleport"
     end
 
-    local codeToQueue = nil
-    local custom = tostring(State.Config.HopBootstrapCode or ""):gsub("^%s+", ""):gsub("%s+$", "")
-    if custom ~= "" then
-        if custom:match("^https?://") then
-            codeToQueue = string.format('spawn(function() repeat wait(0.4) until game:IsLoaded(); loadstring(game:HttpGet(%q))() end)', custom)
-        else
-            codeToQueue = custom
-        end
-    elseif typeof(isfile) == "function" and typeof(readfile) == "function" then
-        if isfile("RHub_Market.lua") then
-            codeToQueue = 'spawn(function() repeat wait(0.4) until game:IsLoaded(); loadstring(readfile("RHub_Market.lua"))() end)'
-        elseif isfile("R-HUB/RHub_Market.lua") then
-            codeToQueue = 'spawn(function() repeat wait(0.4) until game:IsLoaded(); loadstring(readfile("R-HUB/RHub_Market.lua"))() end)'
-        end
-    end
-
-    if not codeToQueue then
-        return false, "Simpan RHub_Market.lua di folder workspace executor atau isi Bootstrap URL"
-    end
+    -- Auto-execute selalu memakai script MARKET resmi sebagai bootstrap default.
+    local codeToQueue = string.format(
+        'spawn(function() repeat task.wait(0.4) until game:IsLoaded(); local ok, err = pcall(function() loadstring(game:HttpGet(%q))() end); if not ok then warn("[R-HUB] Auto execute gagal:", err) end end)',
+        DEFAULT_HOP_SCRIPT_URL
+    )
 
     local ok, err = pcall(function()
         qFn(codeToQueue)
@@ -1065,7 +1054,7 @@ end
 
 local isHopping = false
 local function performServerHop()
-    if isHopping then return end
+    if isHopping then return false end
     isHopping = true
 
     setStatus("Menyiapkan Hop Server...")
@@ -1085,66 +1074,68 @@ local function performServerHop()
     end
     visited[game.JobId] = true
 
+    local minPlayers = math.max(1, math.floor(tonumber(State.Config.HopMinPlayers) or 5))
+    local maxPlayers = math.max(minPlayers, math.floor(tonumber(State.Config.HopMaxPlayers) or 25))
     local candidates = {}
     local cursor = ""
-    for _ = 1, 3 do
-        local url = string.format("https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Asc&limit=100%s", game.PlaceId, cursor ~= "" and ("&cursor=" .. cursor) or "")
+
+    for _ = 1, 5 do
+        local url = string.format(
+            "https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Asc&limit=100%s",
+            game.PlaceId,
+            cursor ~= "" and ("&cursor=" .. HttpService:UrlEncode(cursor)) or ""
+        )
         local body = nil
         if reqFn then
             local ok, res = pcall(function()
                 return reqFn({ Url = url, Method = "GET" })
             end)
-            if ok and type(res) == "table" and res.Body then
+            if ok and type(res) == "table" and tonumber(res.StatusCode or res.Status or 200) < 400 and res.Body then
                 body = res.Body
             end
         else
-            local ok, res = pcall(function()
-                return game:HttpGet(url)
-            end)
-            if ok and type(res) == "string" then
-                body = res
-            end
+            local ok, res = pcall(function() return game:HttpGet(url) end)
+            if ok and type(res) == "string" then body = res end
         end
 
-        if body then
-            local okDec, decoded = pcall(function() return HttpService:JSONDecode(body) end)
-            if okDec and type(decoded) == "table" and type(decoded.data) == "table" then
-                for _, srv in ipairs(decoded.data) do
-                    if type(srv) == "table" and srv.id and not visited[srv.id] then
-                        local playing = tonumber(srv.playing) or 0
-                        local maxP = tonumber(srv.maxPlayers) or 0
-                        if playing > 0 and playing < maxP then
-                            table.insert(candidates, srv.id)
-                        end
-                    end
+        if not body then break end
+        local okDec, decoded = pcall(function() return HttpService:JSONDecode(body) end)
+        if not okDec or type(decoded) ~= "table" or type(decoded.data) ~= "table" then break end
+
+        for _, srv in ipairs(decoded.data) do
+            if type(srv) == "table" and srv.id and not visited[srv.id] then
+                local playing = tonumber(srv.playing) or 0
+                local capacity = tonumber(srv.maxPlayers) or math.huge
+                if playing >= minPlayers and playing <= maxPlayers and playing < capacity then
+                    table.insert(candidates, { id = srv.id, playing = playing })
                 end
-                cursor = decoded.nextPageCursor or ""
-                if cursor == "" or #candidates >= 10 then break end
-            else
-                break
             end
-        else
-            break
         end
+        cursor = decoded.nextPageCursor or ""
+        if cursor == "" or #candidates >= 20 then break end
     end
 
     if #candidates > 0 then
         local chosen = candidates[math.random(1, #candidates)]
-        setStatus("Hopping ke server baru (" .. tostring(chosen):sub(1, 8) .. ")...")
-        local okTp = pcall(function()
-            TeleportService:TeleportToPlaceInstance(game.PlaceId, chosen, LocalPlayer)
+        setStatus(string.format("Hop ke server (%d/%d pemain)...", chosen.playing, maxPlayers))
+        local okTp, tpErr = pcall(function()
+            TeleportService:TeleportToPlaceInstance(game.PlaceId, chosen.id, LocalPlayer)
         end)
         if not okTp then
-            pcall(function() TeleportService:Teleport(game.PlaceId, LocalPlayer) end)
+            addTxLog("INFO", "Teleport gagal: " .. tostring(tpErr))
+            setStatus("Teleport gagal; timer diulang")
+            State.Session.LastSaleTime = os.clock()
+            isHopping = false
+            return false
         end
-    else
-        setStatus("Hopping ke random server...")
-        pcall(function() TeleportService:Teleport(game.PlaceId, LocalPlayer) end)
+        return true
     end
 
-    delay(8, function()
-        isHopping = false
-    end)
+    setStatus(string.format("Tidak ada server dengan %d-%d pemain. Coba lagi nanti.", minPlayers, maxPlayers))
+    addTxLog("INFO", string.format("Tidak ditemukan server target (%d-%d pemain).", minPlayers, maxPlayers))
+    State.Session.LastSaleTime = os.clock()
+    isHopping = false
+    return false
 end
 
 --// Main Automation Steps
@@ -1427,17 +1418,6 @@ local function startMarket()
                 autoBuyStep()
                 if not State.Running then return end
 
-                -- 4. Auto Hop Server timer check
-                if State.Config.AutoHopEnabled then
-                    local hopSec = math.max(1, tonumber(State.Config.HopMinutes) or 10) * 60
-                    local idleSec = os.clock() - State.Session.LastSaleTime
-                    if idleSec >= hopSec then
-                        addTxLog("INFO", string.format("Tidak ada penjualan selama %d menit -> Hop Server!", math.floor(hopSec / 60)))
-                        performServerHop()
-                        wait(5)
-                        return
-                    end
-                end
             end)
 
             if not ok then
@@ -1458,6 +1438,23 @@ local function stopMarket()
     setStatus("OFF / DIHENTIKAN")
     updateStartStopVisuals()
 end
+
+
+-- Timer Auto Hop berjalan terpisah dari loop jual/beli agar tidak tertahan
+-- ketika autoSellStep/autoBuyStep sedang menunggu atau tidak berada di Trade World.
+spawn(function()
+    while true do
+        wait(1)
+        if State.Running and State.Config.AutoHopEnabled and not isHopping then
+            local hopSec = math.max(1, tonumber(State.Config.HopMinutes) or 10) * 60
+            local idleSec = os.clock() - (tonumber(State.Session.LastSaleTime) or os.clock())
+            if idleSec >= hopSec then
+                addTxLog("INFO", string.format("Tidak ada penjualan selama %d menit -> Hop Server!", math.floor(hopSec / 60)))
+                performServerHop()
+            end
+        end
+    end
+end)
 
 --// UI Construction Helpers (Matching R-HUB V1.0 Style)
 local function create(className, props, children)
@@ -3216,7 +3213,7 @@ local function buildBoothHopTab()
 
     -- Card 2: Auto Hop Server
     local hopCard = create("Frame", {
-        Size = UDim2.new(1, -6, 0, 162),
+        Size = UDim2.new(1, -6, 0, 184),
         BackgroundColor3 = THEME.BgCard,
         LayoutOrder = 2,
         Parent = bhScroll,
@@ -3239,17 +3236,34 @@ local function buildBoothHopTab()
     makeToggleBtn(hopCard, 0, 10, 32, 0.48, -12, "Auto Hop (No Sale)", "AutoHopEnabled")
     makeToggleBtn(hopCard, 0.5, 2, 32, 0.48, -12, "Auto ON di Server Baru", "AutoResumeAfterHop")
 
-    local hopMinBox = makeSmallInput(hopCard, "Waktu Hop (Menit No-Sale)", 10, 64, 150, tostring(State.Config.HopMinutes))
+    local hopMinBox = makeSmallInput(hopCard, "Waktu Tanpa Penjualan (Menit)", 10, 64, 145, tostring(State.Config.HopMinutes))
     hopMinBox.FocusLost:Connect(function()
-        local v = math.max(1, parseNum(hopMinBox.Text, 10))
+        local v = math.max(1, math.floor(parseNum(hopMinBox.Text, 10)))
         State.Config.HopMinutes = v
         hopMinBox.Text = tostring(v)
         saveConfig()
     end)
 
+    local hopMinPlayersBox = makeSmallInput(hopCard, "Minimal Player Server", 165, 64, 145, tostring(State.Config.HopMinPlayers or 5))
+    hopMinPlayersBox.FocusLost:Connect(function()
+        local v = math.max(1, math.floor(parseNum(hopMinPlayersBox.Text, 5)))
+        State.Config.HopMinPlayers = v
+        if State.Config.HopMaxPlayers < v then State.Config.HopMaxPlayers = v end
+        hopMinPlayersBox.Text = tostring(v)
+        saveConfig()
+    end)
+
+    local hopMaxPlayersBox = makeSmallInput(hopCard, "Maksimal Player Server", 320, 64, 145, tostring(State.Config.HopMaxPlayers or 25))
+    hopMaxPlayersBox.FocusLost:Connect(function()
+        local v = math.max(1, math.floor(parseNum(hopMaxPlayersBox.Text, 25)))
+        State.Config.HopMaxPlayers = math.max(v, tonumber(State.Config.HopMinPlayers) or 1)
+        hopMaxPlayersBox.Text = tostring(State.Config.HopMaxPlayers)
+        saveConfig()
+    end)
+
     local hopNowBtn = create("TextButton", {
         Size = UDim2.fromOffset(140, 24),
-        Position = UDim2.fromOffset(170, 76),
+        Position = UDim2.fromOffset(10, 122),
         BackgroundColor3 = Color3.fromRGB(28, 44, 64),
         Font = Enum.Font.GothamBold,
         Text = "[*] Hop Server Now",
@@ -3264,8 +3278,8 @@ local function buildBoothHopTab()
     end)
 
     local resetTimerBtn = create("TextButton", {
-        Size = UDim2.new(1, -326, 0, 24),
-        Position = UDim2.fromOffset(318, 76),
+        Size = UDim2.fromOffset(120, 24),
+        Position = UDim2.fromOffset(160, 122),
         BackgroundColor3 = THEME.BgInput,
         Font = Enum.Font.GothamBold,
         Text = "Reset Timer",
@@ -3280,13 +3294,6 @@ local function buildBoothHopTab()
         setStatus("Timer Hop Server di-reset!")
     end)
 
-    local bootBox = makeSmallInput(hopCard, "Loadstring URL / Bootstrap (Opsional, atau taruh RHub_Market.lua di workspace executor)", 10, 106, 480, tostring(State.Config.HopBootstrapCode or ""))
-    bootBox.Size = UDim2.new(1, -20, 0, 22)
-    bootBox.PlaceholderText = "Contoh: https://.../RHub_Market.lua (kosong = pakai workspace/RHub_Market.lua)"
-    bootBox.FocusLost:Connect(function()
-        State.Config.HopBootstrapCode = tostring(bootBox.Text or "")
-        saveConfig()
-    end)
 end
 buildBoothHopTab()
 
