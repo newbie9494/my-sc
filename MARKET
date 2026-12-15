@@ -2113,7 +2113,7 @@ if not modalSearchConnection then
     end)
 end
 
-local function openItemPickerModal(categoryFilter, onPicked)
+local function openItemPickerModal(categoryFilter, onPicked, useCatalog)
     currentOnPicked = onPicked
     currentPickerCategory = categoryFilter or "Pet"
     ModalTitle.Text = "Pilih Item (" .. tostring(currentPickerCategory) .. ")"
@@ -2129,11 +2129,15 @@ local function openItemPickerModal(categoryFilter, onPicked)
         local key = tostring(category) .. ":" .. rawName
         if seen[key] then return end
         seen[key] = true
-        local tag = category == "Pet" and "PET" or (category == "Holdable" and "FRUIT" or "ALL")
+        -- Clean picker label: no PET/FRUIT prefix and no UUID suffix.
+        local cleanNote = note or ""
+        cleanNote = string.gsub(cleanNote, " UUID [^%)]+", "")
+        cleanNote = string.gsub(cleanNote, " %(Katalog%)", "")
+        cleanNote = string.gsub(cleanNote, " %(Inventory%)", "")
         table.insert(pickerItems, {
             Name = rawName,
             Category = category,
-            Label = string.format("[%s] %s%s", tag, rawName, note or ""),
+            Label = string.format("%s%s", rawName, cleanNote),
         })
     end
 
@@ -2154,25 +2158,45 @@ local function openItemPickerModal(categoryFilter, onPicked)
             end
         end
     elseif currentPickerCategory == "Pet" then
-        -- AUTO SELL picker displays owned inventory pets (one row per UUID).
-        for _, pet in ipairs(getAllOwnedPets()) do
-            pushItem(pet.RawName or pet.PetType, "Pet",
-                string.format(" (Age %s • %.2f KG • UUID %s)", tostring(pet.Age), pet.Weight, pet.UUID))
-        end
-    elseif currentPickerCategory == "Holdable" then
-        -- Keep existing fruit inventory discovery for the sell-side fruit picker.
-        local okInventory, allItems = pcall(getAllInventoryItems, true)
-        if okInventory and type(allItems) == "table" then
-            for _, item in ipairs(allItems) do
-                if item.Type == "Holdable" then
-                    pushItem(item.RawName, "Holdable", " (Inventory)")
+        if useCatalog then
+            -- Auto Buy Pet mode: full pet catalog, not owned inventory only.
+            if type(PetList) == "table" then
+                for petName, petInfo in pairs(PetList) do
+                    local catalogName = type(petInfo) == "table" and (petInfo.Name or petInfo.PetType) or petName
+                    pushItem(catalogName or petName, "Pet")
                 end
             end
+        else
+            -- Auto Sell picker displays owned inventory pets, without UUID in the label.
+            for _, pet in ipairs(getAllOwnedPets()) do
+                pushItem(pet.RawName or pet.PetType, "Pet",
+                    string.format(" (Age %s • %.2f KG)", tostring(pet.Age), pet.Weight))
+            end
         end
-        if type(SeedData) == "table" then
-            for seedName, seedInfo in pairs(SeedData) do
-                local catalogName = type(seedInfo) == "table" and (seedInfo.SeedName or seedInfo.Name) or seedName
-                pushItem(catalogName or seedName, "Holdable", " (Katalog)")
+    elseif currentPickerCategory == "Holdable" then
+        if useCatalog then
+            -- Auto Buy Fruit mode: fruit/seed catalog only.
+            if type(SeedData) == "table" then
+                for seedName, seedInfo in pairs(SeedData) do
+                    local catalogName = type(seedInfo) == "table" and (seedInfo.SeedName or seedInfo.Name) or seedName
+                    pushItem(catalogName or seedName, "Holdable")
+                end
+            end
+        else
+            -- Auto Sell fruit picker retains inventory discovery and catalog support.
+            local okInventory, allItems = pcall(getAllInventoryItems, true)
+            if okInventory and type(allItems) == "table" then
+                for _, item in ipairs(allItems) do
+                    if item.Type == "Holdable" then
+                        pushItem(item.RawName, "Holdable")
+                    end
+                end
+            end
+            if type(SeedData) == "table" then
+                for seedName, seedInfo in pairs(SeedData) do
+                    local catalogName = type(seedInfo) == "table" and (seedInfo.SeedName or seedInfo.Name) or seedName
+                    pushItem(catalogName or seedName, "Holdable")
+                end
             end
         end
     end
@@ -2520,7 +2544,19 @@ local function buildAutoSellTab()
             addCorner(toggleBtn, 5)
 
             local typeTag = (r.Category == "Pet") and "PET" or "FRUIT"
-            -- age info handled inline below
+            create("TextLabel", {
+                Size = UDim2.new(0, 150, 0, 20),
+                Position = UDim2.fromOffset(34, 5),
+                BackgroundTransparency = 1,
+                Font = Enum.Font.GothamBold,
+                Text = tostring(r.ItemName or "?"),
+                TextColor3 = THEME.TextPrimary,
+                TextSize = 10,
+                TextXAlignment = Enum.TextXAlignment.Left,
+                TextTruncate = Enum.TextTruncate.AtEnd,
+                Parent = row,
+            })
+            -- Compact column labels are shown above each min/max input.
             create("TextLabel", {
                 Size = UDim2.new(0, 22, 0, 16),
                 Position = UDim2.fromOffset(192, 6),
@@ -2532,9 +2568,11 @@ local function buildAutoSellTab()
                 Parent = row,
             })
 
+            create("TextLabel", {Size=UDim2.fromOffset(40, 10), Position=UDim2.fromOffset(216, -7), BackgroundTransparency=1, Font=Enum.Font.Gotham, Text="Min", TextColor3=THEME.TextMuted, TextSize=8, Parent=row})
+            create("TextLabel", {Size=UDim2.fromOffset(40, 10), Position=UDim2.fromOffset(268, -7), BackgroundTransparency=1, Font=Enum.Font.Gotham, Text="Max", TextColor3=THEME.TextMuted, TextSize=8, Parent=row})
             local wMinInput = create("TextBox", {
                 Size = UDim2.new(0, 40, 0, 18),
-                Position = UDim2.fromOffset(216, 4),
+                Position = UDim2.fromOffset(216, 12),
                 BackgroundColor3 = THEME.BgInput,
                 Font = Enum.Font.GothamSemibold,
                 Text = tostring(r.WeightMin or 0),
@@ -2559,7 +2597,7 @@ local function buildAutoSellTab()
 
             local wMaxInput = create("TextBox", {
                 Size = UDim2.new(0, 40, 0, 18),
-                Position = UDim2.fromOffset(268, 4),
+                Position = UDim2.fromOffset(268, 12),
                 BackgroundColor3 = THEME.BgInput,
                 Font = Enum.Font.GothamSemibold,
                 Text = tostring(r.WeightMax or 9999),
@@ -2581,9 +2619,11 @@ local function buildAutoSellTab()
                 TextSize = 10,
                 Parent = row,
             })
+            create("TextLabel", {Size=UDim2.fromOffset(35, 10), Position=UDim2.fromOffset(344, -7), BackgroundTransparency=1, Font=Enum.Font.Gotham, Text="Min", TextColor3=THEME.TextMuted, TextSize=8, Parent=row})
+            create("TextLabel", {Size=UDim2.fromOffset(35, 10), Position=UDim2.fromOffset(391, -7), BackgroundTransparency=1, Font=Enum.Font.Gotham, Text="Max", TextColor3=THEME.TextMuted, TextSize=8, Parent=row})
             local aMinInput = create("TextBox", {
                 Size = UDim2.new(0, 35, 0, 18),
-                Position = UDim2.fromOffset(344, 4),
+                Position = UDim2.fromOffset(344, 12),
                 BackgroundColor3 = THEME.BgInput,
                 Font = Enum.Font.GothamSemibold,
                 Text = tostring(r.AgeMin or 1),
@@ -2597,7 +2637,7 @@ local function buildAutoSellTab()
 
             local aMaxInput = create("TextBox", {
                 Size = UDim2.new(0, 35, 0, 18),
-                Position = UDim2.fromOffset(391, 4),
+                Position = UDim2.fromOffset(391, 12),
                 BackgroundColor3 = THEME.BgInput,
                 Font = Enum.Font.GothamSemibold,
                 Text = tostring(r.AgeMax or 999),
@@ -2611,7 +2651,7 @@ local function buildAutoSellTab()
 
             local priceInput = create("TextBox", {
                 Size = UDim2.new(0, 45, 0, 18),
-                Position = UDim2.fromOffset(474, 4),
+                Position = UDim2.new(1, -130, 0, 12),
                 BackgroundColor3 = THEME.BgInput,
                 Font = Enum.Font.GothamSemibold,
                 Text = tostring(r.Price or 10),
@@ -2625,7 +2665,7 @@ local function buildAutoSellTab()
 
             local saveRowBtn = create("TextButton", {
                 Size = UDim2.new(0, 50, 0, 18),
-                Position = UDim2.fromOffset(526, 4),
+                Position = UDim2.new(1, -80, 0, 12),
                 BackgroundColor3 = THEME.Accent,
                 Font = Enum.Font.GothamBold,
                 Text = "Simpan",
@@ -2637,7 +2677,7 @@ local function buildAutoSellTab()
 
             local delBtn = create("TextButton", {
                 Size = UDim2.fromOffset(30, 22),
-                Position = UDim2.new(1, -30, 0, 5),
+                Position = UDim2.new(1, -35, 0, 9),
                 BackgroundColor3 = THEME.Red,
                 Font = Enum.Font.GothamBold,
                 Text = "Hapus",
@@ -2779,9 +2819,42 @@ local function buildAutoBuyTab()
 
     local buyCategory = "Pet"
     local buyTargetName = "ALL"
+    local buyPickerMode = "Pet"
     local editingBuyIdx = nil -- index aturan beli yang sedang diedit, nil = tambah baru
+    local pickBuyBtn
 
-    local pickBuyBtn = create("TextButton", {
+    local function makeBuyModeButton(text, mode, x, width)
+        local modeBtn = create("TextButton", {
+            Size = UDim2.fromOffset(width, 24), Position = UDim2.fromOffset(x, 6),
+            BackgroundColor3 = buyPickerMode == mode and THEME.Accent or THEME.BgInput,
+            Font = Enum.Font.GothamBold, Text = text, TextSize = 9,
+            TextColor3 = buyPickerMode == mode and THEME.TextDark or THEME.TextSecondary,
+            Parent = formCard,
+            Name = "BuyMode_" .. mode,
+        })
+        addCorner(modeBtn, 5)
+        modeBtn.MouseButton1Click:Connect(function()
+            buyPickerMode = mode
+            buyTargetName = "ALL"
+            buyCategory = mode
+            pickBuyBtn.Text = "Target: ALL v"
+            -- Refresh all mode buttons to keep the selected mode unambiguous.
+            for _, child in ipairs(formCard:GetChildren()) do
+                if child:IsA("TextButton") and string.sub(child.Name, 1, 8) == "BuyMode_" then
+                    local selected = child.Name == "BuyMode_" .. mode
+                    child.BackgroundColor3 = selected and THEME.Accent or THEME.BgInput
+                    child.TextColor3 = selected and THEME.TextDark or THEME.TextSecondary
+                end
+            end
+            setStatus("Mode Auto Buy: " .. mode)
+        end)
+        return modeBtn
+    end
+    makeBuyModeButton("PET", "Pet", 8, 64)
+    makeBuyModeButton("FRUIT", "Holdable", 78, 64)
+    makeBuyModeButton("ALL", "Any", 148, 64)
+
+    pickBuyBtn = create("TextButton", {
         Size = UDim2.new(1, -238, 0, 24),
         Position = UDim2.fromOffset(230, 6),
         BackgroundColor3 = THEME.BgInput,
@@ -2827,11 +2900,11 @@ local function buildAutoBuyTab()
 
     pickBuyBtn.MouseButton1Click:Connect(function()
         local okPicker, pickerErr = xpcall(function()
-            openItemPickerModal("Any", function(chosenName, chosenCat)
+            openItemPickerModal(buyPickerMode, function(chosenName, chosenCat)
                 buyTargetName = chosenName
                 buyCategory = chosenCat
-                pickBuyBtn.Text = string.format("[%s] %s v", chosenCat == "Pet" and "PET" or (chosenCat == "Holdable" and "FRUIT" or "ALL"), chosenName)
-            end)
+                pickBuyBtn.Text = string.format("Target: %s v", chosenName)
+            end, true)
         end, debug.traceback)
         if not okPicker then
             __RHubMarketReportError("AUTO BUY / PET PICKER CLICK", pickerErr, pickerErr)
@@ -2921,7 +2994,7 @@ local function buildAutoBuyTab()
 
             local bwMinInput = create("TextBox", {
                 Size = UDim2.new(0, 40, 0, 18),
-                Position = UDim2.fromOffset(216, 4),
+                Position = UDim2.fromOffset(216, 12),
                 BackgroundColor3 = THEME.BgInput,
                 Font = Enum.Font.GothamSemibold,
                 Text = tostring(r.WeightMin or 0),
@@ -2946,7 +3019,7 @@ local function buildAutoBuyTab()
 
             local bwMaxInput = create("TextBox", {
                 Size = UDim2.new(0, 40, 0, 18),
-                Position = UDim2.fromOffset(268, 4),
+                Position = UDim2.fromOffset(268, 12),
                 BackgroundColor3 = THEME.BgInput,
                 Font = Enum.Font.GothamSemibold,
                 Text = tostring(r.WeightMax or 9999),
@@ -2971,7 +3044,7 @@ local function buildAutoBuyTab()
 
             local baMinInput = create("TextBox", {
                 Size = UDim2.new(0, 35, 0, 18),
-                Position = UDim2.fromOffset(344, 4),
+                Position = UDim2.fromOffset(344, 12),
                 BackgroundColor3 = THEME.BgInput,
                 Font = Enum.Font.GothamSemibold,
                 Text = tostring(r.AgeMin or 1),
@@ -2996,7 +3069,7 @@ local function buildAutoBuyTab()
 
             local baMaxInput = create("TextBox", {
                 Size = UDim2.new(0, 35, 0, 18),
-                Position = UDim2.fromOffset(391, 4),
+                Position = UDim2.fromOffset(391, 12),
                 BackgroundColor3 = THEME.BgInput,
                 Font = Enum.Font.GothamSemibold,
                 Text = tostring(r.AgeMax or 999),
@@ -3021,7 +3094,7 @@ local function buildAutoBuyTab()
 
             local maxPriceInput = create("TextBox", {
                 Size = UDim2.new(0, 45, 0, 18),
-                Position = UDim2.fromOffset(474, 4),
+                Position = UDim2.new(1, -130, 0, 12),
                 BackgroundColor3 = THEME.BgInput,
                 Font = Enum.Font.GothamSemibold,
                 Text = tostring(r.MaxPrice or 1),
@@ -3035,7 +3108,7 @@ local function buildAutoBuyTab()
 
             local saveRowBtn = create("TextButton", {
                 Size = UDim2.new(0, 50, 0, 18),
-                Position = UDim2.fromOffset(526, 4),
+                Position = UDim2.new(1, -80, 0, 12),
                 BackgroundColor3 = THEME.Accent,
                 Font = Enum.Font.GothamBold,
                 Text = "Simpan",
@@ -3047,7 +3120,7 @@ local function buildAutoBuyTab()
 
             local delBtn = create("TextButton", {
                 Size = UDim2.fromOffset(30, 22),
-                Position = UDim2.new(1, -30, 0, 5),
+                Position = UDim2.new(1, -35, 0, 9),
                 BackgroundColor3 = THEME.Red,
                 Font = Enum.Font.GothamBold,
                 Text = "Hapus",
