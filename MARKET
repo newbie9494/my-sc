@@ -78,24 +78,40 @@ local function safeRequire(inst)
     return nil
 end
 
-local DataService = safeRequire(Modules and Modules:FindFirstChild("DataService"))
-local ReplicationReciever = Modules and safeRequire(Modules:FindFirstChild("ReplicationReciever"))
-local TeleportUIController = Modules and safeRequire(Modules:FindFirstChild("TeleportUIController"))
-local ItemNameFinder = Modules and safeRequire(Modules:FindFirstChild("ItemNameFinder"))
-local CalculateWeight = safeRequire(ReplicatedStorage:FindFirstChild("Calculate_Weight"))
-local MutationHandler = Modules and safeRequire(Modules:FindFirstChild("MutationHandler"))
+-- Module game tidak boleh diambil dengan FindFirstChild sekali jalan saat startup:
+-- jika belum direplikasi, DataService/PetRegistry menjadi nil permanen dan picker kosong.
+local function waitModule(parent, childName, timeout)
+    if not parent then return nil end
+    local ok, child = pcall(function()
+        return parent:WaitForChild(childName, timeout or 20)
+    end)
+    if ok then return child end
+    return nil
+end
 
-local TradeControllers = Modules and Modules:FindFirstChild("TradeControllers")
-local TradeWorldController = safeRequire(TradeControllers and TradeControllers:FindFirstChild("TradeWorldController"))
+local DataServiceModule = waitModule(Modules, "DataService", 30)
+local DataService = safeRequire(DataServiceModule)
+local ReplicationReciever = safeRequire(waitModule(Modules, "ReplicationReciever", 20))
+local TeleportUIController = safeRequire(waitModule(Modules, "TeleportUIController", 10))
+local ItemNameFinder = safeRequire(waitModule(Modules, "ItemNameFinder", 20))
+local CalculateWeight = safeRequire(waitModule(ReplicatedStorage, "Calculate_Weight", 10))
+local MutationHandler = safeRequire(waitModule(Modules, "MutationHandler", 10))
 
-local TradeBoothsData = DataFolder and safeRequire(DataFolder:FindFirstChild("TradeBoothsData"))
-local TradeWorldData = DataFolder and safeRequire(DataFolder:FindFirstChild("TradeWorldData"))
-local PetRegistry = safeRequire(DataFolder and DataFolder:FindFirstChild("PetRegistry"))
-local PetList = (PetRegistry and PetRegistry.PetList) or {}
-local PetMutationRegistry = safeRequire(Modules and Modules:FindFirstChild("PetMutationRegistry"))
-local PetUtilities = safeRequire(Modules and Modules:FindFirstChild("PetServices") and Modules.PetServices:FindFirstChild("PetUtilities"))
-local SeedData = safeRequire(DataFolder and DataFolder:FindFirstChild("SeedData")) or {}
-local InventoryServiceEnums = safeRequire(DataFolder and DataFolder:FindFirstChild("EnumRegistry") and DataFolder.EnumRegistry:FindFirstChild("InventoryServiceEnums")) or {}
+local TradeControllers = waitModule(Modules, "TradeControllers", 10)
+local TradeWorldController = safeRequire(waitModule(TradeControllers, "TradeWorldController", 10))
+
+local TradeBoothsData = safeRequire(waitModule(DataFolder, "TradeBoothsData", 15))
+local TradeWorldData = safeRequire(waitModule(DataFolder, "TradeWorldData", 15))
+local PetRegistryModule = waitModule(DataFolder, "PetRegistry", 30)
+local PetRegistry = safeRequire(PetRegistryModule)
+local PetList = (type(PetRegistry) == "table" and type(PetRegistry.PetList) == "table" and PetRegistry.PetList) or {}
+-- Struktur terverifikasi: PetMutationRegistry berada di dalam Data.PetRegistry.
+local PetMutationRegistry = safeRequire(PetRegistryModule and waitModule(PetRegistryModule, "PetMutationRegistry", 10))
+local PetServices = waitModule(Modules, "PetServices", 10)
+local PetUtilities = safeRequire(waitModule(PetServices, "PetUtilities", 10))
+local SeedData = safeRequire(waitModule(DataFolder, "SeedData", 15)) or {}
+local EnumRegistry = waitModule(DataFolder, "EnumRegistry", 10)
+local InventoryServiceEnums = safeRequire(waitModule(EnumRegistry, "InventoryServiceEnums", 10)) or {}
 
 local TradeEvents = GameEvents and GameEvents:WaitForChild("TradeEvents", 10)
 local BoothEvents = TradeEvents and TradeEvents:WaitForChild("Booths", 10)
@@ -331,6 +347,11 @@ local function isInTradeWorld()
 end
 
 local function getPlayerData()
+    -- Coba ulang secara lazy jika DataService belum tersedia saat startup.
+    if not DataService then
+        local module = waitModule(Modules, "DataService", 5)
+        DataService = safeRequire(module)
+    end
     if not DataService then return nil end
     local ok, data = pcall(function() return DataService:GetData() end)
     if ok and type(data) == "table" then return data end
@@ -881,6 +902,7 @@ local function getAllInventoryItems(includeFavorited)
     end
 
     local tradeLocks = (data.TradeData and data.TradeData.TradeLocks) or {}
+    if type(tradeLocks) ~= "table" then tradeLocks = {} end
 
     -- Pets
     if data.PetsData and data.PetsData.PetInventory and type(data.PetsData.PetInventory.Data) == "table" then
@@ -1993,10 +2015,29 @@ local function openItemPickerModal(categoryFilter, onPicked)
         pushItem("ALL", "Any", " (Semua Item)")
     end
 
-    -- Ambil seluruh item inventory untuk daftar pilihan.
-    -- Filter favorit/locked/listed tetap dipakai oleh proses Auto Sell,
-    -- bukan saat menampilkan daftar pilihan.
-    local allItems = getAllInventoryItems(true)
+    -- Refresh katalog dari module game ketika picker dibuka; module dapat selesai
+    -- direplikasi setelah UI utama selesai dibuat.
+    if type(PetList) ~= "table" or next(PetList) == nil then
+        local registryModule = PetRegistryModule or waitModule(DataFolder, "PetRegistry", 10)
+        local registry = safeRequire(registryModule)
+        if type(registry) == "table" and type(registry.PetList) == "table" then
+            PetRegistry = registry
+            PetRegistryModule = registryModule
+            PetList = registry.PetList
+        end
+    end
+    if type(SeedData) ~= "table" or next(SeedData) == nil then
+        SeedData = safeRequire(waitModule(DataFolder, "SeedData", 5)) or SeedData
+    end
+
+    -- Ambil seluruh item inventory untuk daftar pilihan. Jangan biarkan kegagalan
+    -- scan inventory membatalkan pembukaan modal atau menyembunyikan katalog PetList.
+    local okInventory, allItems = pcall(getAllInventoryItems, true)
+    if not okInventory then
+        __RHubMarketReportError("INVENTORY PICKER / INVENTORY SCAN", allItems, debug.traceback())
+        allItems = {}
+    end
+    if type(allItems) ~= "table" then allItems = {} end
     for _, it in ipairs(allItems) do
         if categoryFilter == "Pet" or categoryFilter == "Any" then
             if it.Type == "Pet" then
@@ -2086,8 +2127,18 @@ local function openItemPickerModal(categoryFilter, onPicked)
     end)
     renderModal()
 
-    -- Tampilkan pesan jika daftar kosong
+    -- Tampilkan pesan jika daftar kosong dan catat kondisi sumber datanya ke console.
     if #items == 0 and ModalSearch.Text == "" then
+        local pdata = getPlayerData()
+        local petCount = 0
+        if pdata and pdata.PetsData and pdata.PetsData.PetInventory and type(pdata.PetsData.PetInventory.Data) == "table" then
+            for _ in pairs(pdata.PetsData.PetInventory.Data) do petCount = petCount + 1 end
+        end
+        __RHubMarketReportError("INVENTORY PICKER / EMPTY", string.format(
+            "Tidak ada pilihan. DataService=%s | PlayerData=%s | PetInventory=%d | PetCatalog=%d",
+            tostring(DataService ~= nil), tostring(pdata ~= nil), petCount,
+            (type(PetList) == "table" and (function() local n=0; for _ in pairs(PetList) do n=n+1 end; return n end)()) or 0
+        ))
         local emptyLabel = create("TextLabel", {
             Name = "EmptyMsg",
             Size = UDim2.new(1, -24, 0, 60),
@@ -2103,18 +2154,21 @@ local function openItemPickerModal(categoryFilter, onPicked)
         })
     end
 
-    CustomItemBtn.MouseButton1Click:Connect(function()
-        local customName = tostring(CustomItemInput.Text or ""):gsub("^%s+", ""):gsub("%s+$", "")
-        if customName == "" then
-            setStatus("Masukkan nama item terlebih dahulu!")
-            return
-        end
-        ModalOverlay.Visible = false
-        onPicked(customName, categoryFilter)
-    end)
-
     ModalOverlay.Visible = true
 end
+
+-- Satu koneksi permanen; koneksi lama tidak menumpuk setiap modal dibuka.
+CustomItemBtn.MouseButton1Click:Connect(function()
+    local customName = tostring(CustomItemInput.Text or ""):gsub("^%s+", ""):gsub("%s+$", "")
+    if customName == "" then
+        setStatus("Masukkan nama item terlebih dahulu!")
+        return
+    end
+    ModalOverlay.Visible = false
+    if type(currentOnPicked) == "function" then
+        currentOnPicked(customName, currentPickerCategory)
+    end
+end)
 
 --// =====================================================
 --// PAGE 1: MARKET (Sub-tabs + Bottom ON/OFF Bar)
@@ -2377,14 +2431,20 @@ local function buildAutoSellTab()
     end)
 
     pickItemBtn.MouseButton1Click:Connect(function()
-        openItemPickerModal(draftCategory, function(chosenName, chosenCat)
+        local okPicker, pickerErr = xpcall(function()
+            openItemPickerModal(draftCategory, function(chosenName, chosenCat)
             draftItemName = chosenName
             if chosenCat == "Pet" or chosenCat == "Holdable" then
                 draftCategory = chosenCat
                 catBtn.Text = (chosenCat == "Pet") and "Type: Pet" or "Type: Fruit"
             end
             pickItemBtn.Text = chosenName .. " v"
-        end)
+            end)
+        end, debug.traceback)
+        if not okPicker then
+            __RHubMarketReportError("AUTO SELL / PET PICKER CLICK", pickerErr, pickerErr)
+            setStatus("Error membuka daftar pet. Periksa Developer Console (F9).")
+        end
     end)
 
     local listScroll = create("ScrollingFrame", {
@@ -2749,11 +2809,17 @@ local function buildAutoBuyTab()
     })
 
     pickBuyBtn.MouseButton1Click:Connect(function()
-        openItemPickerModal("Any", function(chosenName, chosenCat)
-            buyTargetName = chosenName
-            buyCategory = chosenCat
-            pickBuyBtn.Text = string.format("[%s] %s v", chosenCat == "Pet" and "PET" or (chosenCat == "Holdable" and "FRUIT" or "ALL"), chosenName)
-        end)
+        local okPicker, pickerErr = xpcall(function()
+            openItemPickerModal("Any", function(chosenName, chosenCat)
+                buyTargetName = chosenName
+                buyCategory = chosenCat
+                pickBuyBtn.Text = string.format("[%s] %s v", chosenCat == "Pet" and "PET" or (chosenCat == "Holdable" and "FRUIT" or "ALL"), chosenName)
+            end)
+        end, debug.traceback)
+        if not okPicker then
+            __RHubMarketReportError("AUTO BUY / PET PICKER CLICK", pickerErr, pickerErr)
+            setStatus("Error membuka daftar pet. Periksa Developer Console (F9).")
+        end
     end)
 
     local buyScroll = create("ScrollingFrame", {
