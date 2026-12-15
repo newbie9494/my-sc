@@ -1989,152 +1989,113 @@ local currentOnPicked = nil
 local currentPickerCategory = "Pet"
 local conn = nil
 
-local function openItemPickerModal(categoryFilter, onPicked)
-    currentOnPicked = onPicked
-    currentPickerCategory = categoryFilter or "Pet"
-    ModalSearch.Text = ""
-    CustomItemInput.Text = ""
-    local seen = {}
-    local items = {}
-
-    local function pushItem(rawName, cat, extraLabel)
-        if not rawName or rawName == "" then return end
-        local key = cat .. ":" .. rawName
-        if seen[key] then return end
-        seen[key] = true
-        table.insert(items, {
-            Name = rawName,
-            Category = cat,
-            Label = string.format("[%s] %s%s", cat == "Pet" and "PET" or (cat == "Holdable" and "FRUIT" or "ALL"), rawName, extraLabel or ""),
-        })
+-- Pet inventory reader adapted from AUTO HATCH getAllOwnedPets().
+-- UUID remains the stable identity; this reader never mutates player data and
+-- intentionally does not consult booth listings/TradeLocks.
+local function getAllOwnedPets()
+    local data = getPlayerData()
+    local list = {}
+    local inventory = data
+        and data.PetsData
+        and data.PetsData.PetInventory
+        and data.PetsData.PetInventory.Data
+    if type(inventory) ~= "table" then
+        return list
     end
 
-    if categoryFilter == "Any" then
-        pushItem("ALL", "Any", " (Semua Item)")
-    end
-
-    -- Penting: jangan WaitForChild atau require module baru di dalam callback klik.
-    -- Operasi yang yield dapat membuat thread event kehilangan capability Instance
-    -- pada executor tertentu. Gunakan katalog yang sudah dimuat saat startup saja.
-    if type(PetList) ~= "table" then PetList = {} end
-    if type(SeedData) ~= "table" then SeedData = {} end
-
-    -- Ambil seluruh item inventory untuk daftar pilihan. Jangan biarkan kegagalan
-    -- scan inventory membatalkan pembukaan modal atau menyembunyikan katalog PetList.
-    local okInventory, allItems = pcall(getAllInventoryItems, true)
-    if not okInventory then
-        __RHubMarketReportError("INVENTORY PICKER / INVENTORY SCAN", allItems, debug.traceback())
-        allItems = {}
-    end
-    if type(allItems) ~= "table" then allItems = {} end
-    for _, it in ipairs(allItems) do
-        if categoryFilter == "Pet" or categoryFilter == "Any" then
-            if it.Type == "Pet" then
-                pushItem(it.RawName, "Pet", " (Bag: x1)")
-            end
-        end
-        if categoryFilter == "Holdable" or categoryFilter == "Any" then
-            if it.Type == "Holdable" then
-                pushItem(it.RawName, "Holdable", " (Bag: x1)")
-            end
+    for uuid, petEntry in pairs(inventory) do
+        if type(petEntry) == "table" then
+            local petData = type(petEntry.PetData) == "table" and petEntry.PetData or {}
+            local petType = tostring(petEntry.PetType or petEntry.RawName or "Unknown")
+            local age = tonumber(petData.Level) or tonumber(petData.Age) or 1
+            local weight = getPetWeightFromData(petEntry)
+            local mutation = getPetMutationName(petData.MutationType)
+            table.insert(list, {
+                UUID = tostring(uuid),
+                Entry = petEntry,
+                PetType = petType,
+                RawName = petType,
+                DisplayName = getFriendlyItemName(petType, "Pet"),
+                Age = age,
+                Weight = weight,
+                Mutation = mutation or "-",
+                IsFavorite = petData.IsFavorite == true,
+                IsLocked = false,
+                IsListed = false,
+                Display = string.format("%s | Age %s | %.2f KG%s",
+                    petType, tostring(age), weight,
+                    mutation and (" | [" .. tostring(mutation) .. "]") or ""),
+            })
         end
     end
 
-    -- Tambahkan dari PetList module game jika tersedia (untuk item yang mungkin belum di inventory)
-    if categoryFilter == "Pet" or categoryFilter == "Any" then
-        if PetList then
-            for pName in pairs(PetList) do
-                if not seen["Pet:" .. pName] then
-                    pushItem(pName, "Pet", " (Tidak di Inventory)")
-                end
-            end
-        end
-    end
-
-    -- Tambahkan dari SeedData module game jika tersedia
-    if categoryFilter == "Holdable" or categoryFilter == "Any" then
-        if SeedData then
-            for sName in pairs(SeedData) do
-                if not seen["Holdable:" .. sName] then
-                    pushItem(sName, "Holdable", " (Tidak di Inventory)")
-                end
-            end
-        end
-    end
-
-    -- Urutkan: item di inventory dulu, lalu module game, lalu nama alfabetis
-    table.sort(items, function(a, b)
-        local aInBag = string.find(a.Label or "", "Bag:") ~= nil
-        local bInBag = string.find(b.Label or "", "Bag:") ~= nil
-        if aInBag ~= bInBag then return aInBag end
-        if a.Category ~= b.Category then return a.Category < b.Category end
-        return a.Name < b.Name
+    table.sort(list, function(a, b)
+        if a.PetType ~= b.PetType then return a.PetType < b.PetType end
+        if a.Weight ~= b.Weight then return a.Weight > b.Weight end
+        if a.Age ~= b.Age then return a.Age > b.Age end
+        return a.UUID < b.UUID
     end)
+    return list
+end
 
-    local function renderModal()
-        for _, c in ipairs(ModalScroll:GetChildren()) do
-            if c:IsA("TextButton") or (c:IsA("TextLabel") and c.Name == "EmptyMsg") then c:Destroy() end
-        end
-        local q = string.lower(ModalSearch.Text or "")
-        for idx, it in ipairs(items) do
-            if q == "" or string.find(string.lower(it.Label), q, 1, true) then
-                local b = create("TextButton", {
-                    Size = UDim2.new(1, -6, 0, 26),
-                    BackgroundColor3 = THEME.BgCard,
-                    Font = Enum.Font.GothamBold,
-                    Text = "  " .. it.Label,
-                    TextSize = 11,
-                    TextColor3 = THEME.TextPrimary,
-                    TextXAlignment = Enum.TextXAlignment.Left,
-                    TextTruncate = Enum.TextTruncate.AtEnd,
-                    LayoutOrder = idx,
-                    ZIndex = 33,
-                    Parent = ModalScroll,
-                })
-                addCorner(b, 6)
-                addStroke(b, THEME.Border, 1)
-                b.MouseButton1Click:Connect(function()
-                    ModalOverlay.Visible = false
-                    onPicked(it.Name, it.Category)
-                end)
-            end
+-- Modal picker: one permanent search connection and one active renderer.
+-- Item sources are separated: owned pets for Auto Sell; PetRegistry.PetList
+-- plus SeedData for Auto Buy. The UUID inventory remains distinct per pet.
+local currentOnPicked = nil
+local currentPickerCategory = "Pet"
+local currentModalRenderFn = nil
+local modalSearchConnection = nil
+local pickerItems = {}
+
+local function clearPickerRows()
+    for _, child in ipairs(ModalScroll:GetChildren()) do
+        if child:IsA("TextButton") or (child:IsA("TextLabel") and child.Name == "EmptyMsg") then
+            child:Destroy()
         end
     end
+end
 
-    ModalTitle.Text = "Pilih Item (" .. tostring(categoryFilter) .. ")"
-    if conn then
-        conn:Disconnect()
-        conn = nil
+local function renderModal()
+    clearPickerRows()
+    local q = string.lower(tostring(ModalSearch.Text or ""))
+    local shown = 0
+    for idx, item in ipairs(pickerItems) do
+        local searchable = string.lower(tostring(item.Label or item.Name or ""))
+        if q == "" or string.find(searchable, q, 1, true) then
+            shown += 1
+            local button = create("TextButton", {
+                Size = UDim2.new(1, -6, 0, 26),
+                BackgroundColor3 = THEME.BgCard,
+                Font = Enum.Font.GothamBold,
+                Text = "  " .. tostring(item.Label or item.Name),
+                TextSize = 11,
+                TextColor3 = THEME.TextPrimary,
+                TextXAlignment = Enum.TextXAlignment.Left,
+                TextTruncate = Enum.TextTruncate.AtEnd,
+                LayoutOrder = idx,
+                ZIndex = 33,
+                Parent = ModalScroll,
+            })
+            addCorner(button, 6)
+            addStroke(button, THEME.Border, 1)
+            button.MouseButton1Click:Connect(function()
+                local callback = currentOnPicked
+                local selectedName, selectedCategory = item.Name, item.Category
+                ModalOverlay.Visible = false
+                currentOnPicked = nil
+                if type(callback) == "function" then
+                    callback(selectedName, selectedCategory)
+                end
+            end)
+        end
     end
-    conn = ModalSearch:GetPropertyChangedSignal("Text"):Connect(function()
-        if not ModalOverlay.Visible then
-            if conn then conn:Disconnect() end
-            conn = nil
-            return
-        end
-        renderModal()
-    end)
-    renderModal()
-
-    -- Tampilkan pesan jika daftar kosong dan catat kondisi sumber datanya ke console.
-    if #items == 0 and ModalSearch.Text == "" then
-        local pdata = getPlayerData()
-        local petCount = 0
-        if pdata and pdata.PetsData and pdata.PetsData.PetInventory and type(pdata.PetsData.PetInventory.Data) == "table" then
-            for _ in pairs(pdata.PetsData.PetInventory.Data) do petCount = petCount + 1 end
-        end
-        __RHubMarketReportError("INVENTORY PICKER / EMPTY", string.format(
-            "Tidak ada pilihan. DataService=%s | PlayerData=%s | PetInventory=%d | PetCatalog=%d",
-            tostring(DataService ~= nil), tostring(pdata ~= nil), petCount,
-            (type(PetList) == "table" and (function() local n=0; for _ in pairs(PetList) do n=n+1 end; return n end)()) or 0
-        ))
-        local emptyLabel = create("TextLabel", {
+    if shown == 0 then
+        create("TextLabel", {
             Name = "EmptyMsg",
-            Size = UDim2.new(1, -24, 0, 60),
-            Position = UDim2.fromOffset(12, 140),
+            Size = UDim2.new(1, -6, 0, 42),
             BackgroundTransparency = 1,
             Font = Enum.Font.Gotham,
-            Text = "Tidak ada item tersedia dari data game.\nKetik nama pet/buah di kotak di atas,\nkemudian klik tombol \"Gunakan Custom\".",
+            Text = q == "" and "Tidak ada item pada sumber data ini." or "Tidak ada hasil pencarian.",
             TextColor3 = THEME.TextMuted,
             TextSize = 11,
             TextXAlignment = Enum.TextXAlignment.Center,
@@ -2142,22 +2103,89 @@ local function openItemPickerModal(categoryFilter, onPicked)
             Parent = ModalScroll,
         })
     end
-
-    ModalOverlay.Visible = true
 end
 
--- Satu koneksi permanen; koneksi lama tidak menumpuk setiap modal dibuka.
-CustomItemBtn.MouseButton1Click:Connect(function()
-    local customName = tostring(CustomItemInput.Text or ""):gsub("^%s+", ""):gsub("%s+$", "")
-    if customName == "" then
-        setStatus("Masukkan nama item terlebih dahulu!")
-        return
+if not modalSearchConnection then
+    modalSearchConnection = ModalSearch:GetPropertyChangedSignal("Text"):Connect(function()
+        if ModalOverlay.Visible and currentModalRenderFn then
+            currentModalRenderFn()
+        end
+    end)
+end
+
+local function openItemPickerModal(categoryFilter, onPicked)
+    currentOnPicked = onPicked
+    currentPickerCategory = categoryFilter or "Pet"
+    ModalTitle.Text = "Pilih Item (" .. tostring(currentPickerCategory) .. ")"
+    ModalSearch.Text = ""
+    CustomItemInput.Text = ""
+    pickerItems = {}
+
+    local seen = {}
+    local function pushItem(rawName, category, note)
+        if rawName == nil then return end
+        rawName = tostring(rawName)
+        if rawName == "" then return end
+        local key = tostring(category) .. ":" .. rawName
+        if seen[key] then return end
+        seen[key] = true
+        local tag = category == "Pet" and "PET" or (category == "Holdable" and "FRUIT" or "ALL")
+        table.insert(pickerItems, {
+            Name = rawName,
+            Category = category,
+            Label = string.format("[%s] %s%s", tag, rawName, note or ""),
+        })
     end
-    ModalOverlay.Visible = false
-    if type(currentOnPicked) == "function" then
-        currentOnPicked(customName, currentPickerCategory)
+
+    if currentPickerCategory == "Any" then
+        pushItem("ALL", "Any", " (Semua Item)")
+        -- AUTO BUY catalog: the whole PetRegistry.PetList, independent of ownership.
+        if type(PetList) == "table" then
+            for petName, petInfo in pairs(PetList) do
+                local catalogName = type(petInfo) == "table" and (petInfo.Name or petInfo.PetType) or petName
+                pushItem(catalogName or petName, "Pet", " (Katalog)")
+            end
+        end
+        -- SeedData is solely the fruit/plant catalog; it is not mixed into Pet entries.
+        if type(SeedData) == "table" then
+            for seedName, seedInfo in pairs(SeedData) do
+                local catalogName = type(seedInfo) == "table" and (seedInfo.SeedName or seedInfo.Name) or seedName
+                pushItem(catalogName or seedName, "Holdable", " (Katalog)")
+            end
+        end
+    elseif currentPickerCategory == "Pet" then
+        -- AUTO SELL picker displays owned inventory pets (one row per UUID).
+        for _, pet in ipairs(getAllOwnedPets()) do
+            pushItem(pet.RawName or pet.PetType, "Pet",
+                string.format(" (Age %s • %.2f KG • UUID %s)", tostring(pet.Age), pet.Weight, pet.UUID))
+        end
+    elseif currentPickerCategory == "Holdable" then
+        -- Keep existing fruit inventory discovery for the sell-side fruit picker.
+        local okInventory, allItems = pcall(getAllInventoryItems, true)
+        if okInventory and type(allItems) == "table" then
+            for _, item in ipairs(allItems) do
+                if item.Type == "Holdable" then
+                    pushItem(item.RawName, "Holdable", " (Inventory)")
+                end
+            end
+        end
+        if type(SeedData) == "table" then
+            for seedName, seedInfo in pairs(SeedData) do
+                local catalogName = type(seedInfo) == "table" and (seedInfo.SeedName or seedInfo.Name) or seedName
+                pushItem(catalogName or seedName, "Holdable", " (Katalog)")
+            end
+        end
     end
-end)
+
+    table.sort(pickerItems, function(a, b)
+        if a.Category ~= b.Category then return a.Category < b.Category end
+        return a.Name < b.Name
+    end)
+
+    currentModalRenderFn = renderModal
+    renderModal()
+    ModalOverlay.Visible = true
+end
 
 --// =====================================================
 --// PAGE 1: MARKET (Sub-tabs + Bottom ON/OFF Bar)
