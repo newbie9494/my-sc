@@ -347,11 +347,9 @@ local function isInTradeWorld()
 end
 
 local function getPlayerData()
-    -- Coba ulang secara lazy jika DataService belum tersedia saat startup.
-    if not DataService then
-        local module = waitModule(Modules, "DataService", 5)
-        DataService = safeRequire(module)
-    end
+    -- Jangan WaitForChild/menunggu di callback UI. Pada beberapa executor,
+    -- thread event kehilangan capability Instance setelah callback melakukan yield.
+    -- DataService sudah dicoba dimuat saat startup; jika gagal, laporkan nil tanpa yield.
     if not DataService then return nil end
     local ok, data = pcall(function() return DataService:GetData() end)
     if ok and type(data) == "table" then return data end
@@ -2015,20 +2013,11 @@ local function openItemPickerModal(categoryFilter, onPicked)
         pushItem("ALL", "Any", " (Semua Item)")
     end
 
-    -- Refresh katalog dari module game ketika picker dibuka; module dapat selesai
-    -- direplikasi setelah UI utama selesai dibuat.
-    if type(PetList) ~= "table" or next(PetList) == nil then
-        local registryModule = PetRegistryModule or waitModule(DataFolder, "PetRegistry", 10)
-        local registry = safeRequire(registryModule)
-        if type(registry) == "table" and type(registry.PetList) == "table" then
-            PetRegistry = registry
-            PetRegistryModule = registryModule
-            PetList = registry.PetList
-        end
-    end
-    if type(SeedData) ~= "table" or next(SeedData) == nil then
-        SeedData = safeRequire(waitModule(DataFolder, "SeedData", 5)) or SeedData
-    end
+    -- Penting: jangan WaitForChild atau require module baru di dalam callback klik.
+    -- Operasi yang yield dapat membuat thread event kehilangan capability Instance
+    -- pada executor tertentu. Gunakan katalog yang sudah dimuat saat startup saja.
+    if type(PetList) ~= "table" then PetList = {} end
+    if type(SeedData) ~= "table" then SeedData = {} end
 
     -- Ambil seluruh item inventory untuk daftar pilihan. Jangan biarkan kegagalan
     -- scan inventory membatalkan pembukaan modal atau menyembunyikan katalog PetList.
@@ -2443,7 +2432,7 @@ local function buildAutoSellTab()
         end, debug.traceback)
         if not okPicker then
             __RHubMarketReportError("AUTO SELL / PET PICKER CLICK", pickerErr, pickerErr)
-            setStatus("Error membuka daftar pet. Periksa Developer Console (F9).")
+            -- Jangan sentuh Instance lagi di handler error; console sudah memuat detailnya.
         end
     end)
 
@@ -2818,7 +2807,7 @@ local function buildAutoBuyTab()
         end, debug.traceback)
         if not okPicker then
             __RHubMarketReportError("AUTO BUY / PET PICKER CLICK", pickerErr, pickerErr)
-            setStatus("Error membuka daftar pet. Periksa Developer Console (F9).")
+            -- Jangan sentuh Instance lagi di handler error; console sudah memuat detailnya.
         end
     end)
 
