@@ -44,24 +44,50 @@ local function safeRequire(inst)
     return nil
 end
 
-local DataService = safeRequire(Modules and Modules:FindFirstChild("DataService"))
-local ReplicationReciever = Modules and safeRequire(Modules:FindFirstChild("ReplicationReciever"))
-local TeleportUIController = Modules and safeRequire(Modules:FindFirstChild("TeleportUIController"))
-local ItemNameFinder = Modules and safeRequire(Modules:FindFirstChild("ItemNameFinder"))
-local CalculateWeight = safeRequire(ReplicatedStorage:FindFirstChild("Calculate_Weight"))
-local MutationHandler = Modules and safeRequire(Modules:FindFirstChild("MutationHandler"))
+-- Gunakan WaitForChild untuk modul penting. FindFirstChild saat startup bisa
+-- mengembalikan nil jika modul belum selesai direplikasi, sehingga katalog pet
+-- dan pembaca inventory akan terkunci sebagai tabel kosong sampai script di-reload.
+local function waitChild(parent, childName, timeout)
+    if not parent then return nil end
+    local ok, result = pcall(function()
+        return parent:WaitForChild(childName, timeout or 20)
+    end)
+    if ok then return result end
+    return nil
+end
 
-local TradeControllers = Modules and Modules:FindFirstChild("TradeControllers")
-local TradeWorldController = safeRequire(TradeControllers and TradeControllers:FindFirstChild("TradeWorldController"))
+local DataService = safeRequire(waitChild(Modules, "DataService", 30))
+local ReplicationReciever = safeRequire(waitChild(Modules, "ReplicationReciever", 20))
+local TeleportUIController = safeRequire(waitChild(Modules, "TeleportUIController", 10))
+local ItemNameFinder = safeRequire(waitChild(Modules, "ItemNameFinder", 20))
+local CalculateWeight = safeRequire(waitChild(ReplicatedStorage, "Calculate_Weight", 10))
+local MutationHandler = safeRequire(waitChild(Modules, "MutationHandler", 10))
 
-local TradeBoothsData = DataFolder and safeRequire(DataFolder:FindFirstChild("TradeBoothsData"))
-local TradeWorldData = DataFolder and safeRequire(DataFolder:FindFirstChild("TradeWorldData"))
-local PetRegistry = safeRequire(DataFolder and DataFolder:FindFirstChild("PetRegistry"))
-local PetList = (PetRegistry and PetRegistry.PetList) or {}
-local PetMutationRegistry = safeRequire(Modules and Modules:FindFirstChild("PetMutationRegistry"))
-local PetUtilities = safeRequire(Modules and Modules:FindFirstChild("PetServices") and Modules.PetServices:FindFirstChild("PetUtilities"))
-local SeedData = safeRequire(DataFolder and DataFolder:FindFirstChild("SeedData")) or {}
-local InventoryServiceEnums = safeRequire(DataFolder and DataFolder:FindFirstChild("EnumRegistry") and DataFolder.EnumRegistry:FindFirstChild("InventoryServiceEnums")) or {}
+local TradeControllers = waitChild(Modules, "TradeControllers", 10)
+local TradeWorldController = safeRequire(waitChild(TradeControllers, "TradeWorldController", 10))
+
+local TradeBoothsData = safeRequire(waitChild(DataFolder, "TradeBoothsData", 10))
+local TradeWorldData = safeRequire(waitChild(DataFolder, "TradeWorldData", 10))
+local PetRegistryModule = waitChild(DataFolder, "PetRegistry", 30)
+local PetRegistry = safeRequire(PetRegistryModule)
+local PetList = (type(PetRegistry) == "table" and type(PetRegistry.PetList) == "table" and PetRegistry.PetList) or {}
+-- Pada struktur game yang sama dengan script AUTOHATCH referensi, PetMutationRegistry
+-- berada di dalam Data.PetRegistry, bukan langsung di Modules.
+local PetMutationRegistry = safeRequire(waitChild(PetRegistryModule, "PetMutationRegistry", 10))
+local PetServices = waitChild(Modules, "PetServices", 10)
+local PetUtilities = safeRequire(waitChild(PetServices, "PetUtilities", 10))
+local SeedData = safeRequire(waitChild(DataFolder, "SeedData", 20)) or {}
+local EnumRegistry = waitChild(DataFolder, "EnumRegistry", 10)
+local InventoryServiceEnums = safeRequire(waitChild(EnumRegistry, "InventoryServiceEnums", 10)) or {}
+
+local function getPetCatalog()
+    -- Ambil tabel katalog terbaru dari module; jangan hanya mengandalkan snapshot
+    -- saat startup jika PetRegistry baru selesai direplikasi.
+    if type(PetRegistry) == "table" and type(PetRegistry.PetList) == "table" then
+        PetList = PetRegistry.PetList
+    end
+    return type(PetList) == "table" and PetList or {}
+end
 
 local TradeEvents = GameEvents and GameEvents:WaitForChild("TradeEvents", 10)
 local BoothEvents = TradeEvents and TradeEvents:WaitForChild("Booths", 10)
@@ -517,19 +543,9 @@ local function analyzeAllBooths()
         end
     end
 
-    -- Booth yang lebih dekat ke portal dianggap barisan depan.
-    -- Median memisahkan dua kelompok tanpa mengasumsikan bentuk lingkaran sempurna.
-    local portalDistances = {}
+    local midRadius = (minR < math.huge and maxR > 0) and ((minR + maxR) * 0.5) or 100
     for _, e in ipairs(entries) do
-        table.insert(portalDistances, e.PortalDist)
-    end
-    table.sort(portalDistances)
-    local frontCutoff = 100
-    if #portalDistances > 0 then
-        frontCutoff = portalDistances[math.max(1, math.ceil(#portalDistances / 2))]
-    end
-    for _, e in ipairs(entries) do
-        e.IsFront = e.PortalDist <= frontCutoff
+        e.IsFront = (e.Radius <= midRadius)
     end
 
     table.sort(entries, function(a, b)
@@ -542,7 +558,7 @@ local function analyzeAllBooths()
         return a.PortalDist < b.PortalDist
     end)
 
-    return entries, frontCutoff
+    return entries, midRadius
 end
 
 local function isMyBoothFrontRow()
@@ -1107,8 +1123,7 @@ end
 local function ensureBoothStep()
     if not State.Config.AutoClaimBooth then return true end
     if not isInTradeWorld() then return false end
-    if not (ClaimBoothRE and ClaimBoothRE:IsA("RemoteEvent")) then return false end
-    if not (RemoveBoothRE and RemoveBoothRE:IsA("RemoteEvent")) then return false end
+    if not ClaimBoothRE or not RemoveBoothRE then return false end
 
     local myBooth = getMyBoothUUID()
     if not myBooth then
@@ -1121,29 +1136,15 @@ local function ensureBoothStep()
         setStatus("Teleport & Claim booth (" .. rowLabel .. ")...")
         local pData = getPlayerData()
         if pData and pData.TradeBoothSkinData and pData.TradeBoothSkinData.CurrentSkin == nil then
-            local skinSvc = GameEvents and GameEvents:FindFirstChild("TradeBoothSkinService")
+            local skinSvc = GameEvents:FindFirstChild("TradeBoothSkinService")
             local equipRE = skinSvc and skinSvc:FindFirstChild("Equip")
             if equipRE then
                 pcall(function() equipRE:FireServer("Default") end)
                 wait(0.15)
             end
         end
-        -- Data booth dapat berubah selama teleport; jangan claim model yang sudah diambil.
-        local latestEntries = analyzeAllBooths()
-        local stillFree = false
-        for _, entry in ipairs(latestEntries) do
-            if entry.UUID == best.UUID and entry.Owner == nil and entry.Model.Parent then
-                best = entry
-                stillFree = true
-                break
-            end
-        end
-        if not stillFree then return false end
         teleportNearBooth(best.Model)
         wait(0.35)
-        local latestData = getBoothsData()
-        local latestInfo = latestData and latestData.Booths and latestData.Booths[best.UUID]
-        if latestInfo and latestInfo.Owner ~= nil then return false end
         ClaimBoothRE:FireServer(best.Model)
 
         local deadline = os.clock() + 3.5
@@ -1163,43 +1164,16 @@ local function ensureBoothStep()
                 setStatus("Booth depan kosong! Pindah ke barisan depan...")
                 RemoveBoothRE:FireServer()
                 local unclaimDeadline = os.clock() + 3.0
-                local unclaimed = false
                 while State.Running and os.clock() < unclaimDeadline do
-                    if not getMyBoothUUID() then
-                        unclaimed = true
-                        break
-                    end
+                    if not getMyBoothUUID() then break end
                     wait(0.15)
                 end
-                if not State.Running then return false end
-                if not unclaimed and getMyBoothUUID() then
-                    setStatus("Gagal melepas booth lama; tidak mencoba claim booth lain.")
-                    return false
-                end
                 wait(0.25)
+                if not State.Running then return false end
 
-                -- Jangan memakai target cache setelah unclaim; booth mungkin sudah diambil pemain lain.
-                local refreshedTarget = nil
-                local refreshedEntries = analyzeAllBooths()
-                for _, entry in ipairs(refreshedEntries) do
-                    if entry.UUID == emptyFront.UUID and entry.IsFront and entry.Owner == nil and entry.Model.Parent then
-                        refreshedTarget = entry
-                        break
-                    end
-                end
-                if not refreshedTarget then
-                    refreshedTarget = findBestEmptyBooth(true)
-                end
-                if not refreshedTarget or not refreshedTarget.IsFront then
-                    setStatus("Booth depan sudah terisi pemain lain; mencari ulang...")
-                    return false
-                end
-                teleportNearBooth(refreshedTarget.Model)
+                teleportNearBooth(emptyFront.Model)
                 wait(0.35)
-                local latestData = getBoothsData()
-                local latestInfo = latestData and latestData.Booths and latestData.Booths[refreshedTarget.UUID]
-                if latestInfo and latestInfo.Owner ~= nil then return false end
-                ClaimBoothRE:FireServer(refreshedTarget.Model)
+                ClaimBoothRE:FireServer(emptyFront.Model)
 
                 local claimDeadline = os.clock() + 3.5
                 while State.Running and os.clock() < claimDeadline do
@@ -1217,7 +1191,7 @@ end
 
 local function autoSellStep()
     if not State.Config.AutoSell then return end
-    if not (CreateListingRF and CreateListingRF:IsA("RemoteFunction")) then return end
+    if not CreateListingRF then return end
     if not getMyBoothUUID() then return end
 
     local maxL = math.clamp(tonumber(State.Config.MaxListings) or 50, 1, 50)
@@ -1283,7 +1257,7 @@ end
 local BuyAttemptCooldown = {}
 local function autoBuyStep()
     if not State.Config.AutoBuy then return end
-    if not (BuyListingRF and BuyListingRF:IsA("RemoteFunction")) then return end
+    if not BuyListingRF then return end
     local rules = State.Config.BuyRules or {}
     local activeRules = {}
     for _, r in ipairs(rules) do
@@ -1309,8 +1283,8 @@ local function autoBuyStep()
                 for listingUUID, listing in pairs(sellerData.Listings) do
                     if not State.Running then break end
                     local lastTry = BuyAttemptCooldown[listingUUID]
-                    if type(listing) == "table" and (not lastTry or (os.clock() - lastTry > 15)) then
-                        local rawItem = listing.ItemId and sellerData.Items[listing.ItemId]
+                    if not lastTry or (os.clock() - lastTry > 15) then
+                        local rawItem = sellerData.Items[listing.ItemId]
                         local price = tonumber(listing.Price) or math.huge
                         local itemType = listing.ItemType or (rawItem and (rawItem.PetType and "Pet" or "Holdable")) or "Pet"
                         if rawItem and price <= getMyTokens() then
@@ -1329,6 +1303,7 @@ local function autoBuyStep()
                             for _, rule in ipairs(activeRules) do
                                 local maxP = tonumber(rule.MaxPrice) or 0
                                 if price <= maxP and itemMatchesRule(evalItem, rule) then
+                                    BuyAttemptCooldown[listingUUID] = os.clock()
                                     setStatus(string.format("Auto Buy: %s (%.2fkg) %s Token...", evalItem.DisplayName, evalItem.Weight, formatComma(price)))
                                     if State.Config.TeleportOnBuy then
                                         local boothsFolder = getTradeWorldBoothsFolder()
@@ -1341,8 +1316,6 @@ local function autoBuyStep()
                                     local okBuy, resBuy = pcall(function()
                                         return BuyListingRF:InvokeServer(sellerPlayer, listingUUID)
                                     end)
-                                    -- Percobaan sukses diberi cooldown lebih lama; gagal dicoba ulang lebih cepat.
-                                    BuyAttemptCooldown[listingUUID] = os.clock() - (okBuy and resBuy and 0 or 12)
                                     if okBuy and resBuy then
                                         RecentSelfPurchases[listingUUID] = os.clock()
                                     end
@@ -1536,7 +1509,6 @@ local ScreenGui = create("ScreenGui", {
     Name = UI_NAME,
     ResetOnSpawn = false,
     ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
-    DisplayOrder = 9999,
     IgnoreGuiInset = true,
     Parent = GuiParent,
 })
@@ -1875,9 +1847,7 @@ local ModalBox = create("Frame", {
     Size = UDim2.fromOffset(420, 400),
     Position = UDim2.new(0.5, -210, 0.5, -160),
     BackgroundColor3 = THEME.BgMain,
-    Active = true,
-    ClipsDescendants = true,
-    ZIndex = 101,
+    ZIndex = 31,
     Parent = ModalOverlay,
 })
 addCorner(ModalBox, 10)
@@ -1940,8 +1910,7 @@ local ManualLabel = create("TextLabel", {
     Parent = ModalBox,
 })
 local CustomItemInput = create("TextBox", {
-    Size = UDim2.new(1, -104, 0, 26),
-    Position = UDim2.fromOffset(12, 82),
+    Position = UDim2.fromOffset(12, 68),
     BackgroundColor3 = THEME.BgInput,
     Font = Enum.Font.Gotham,
     PlaceholderText = "Ketik nama item secara manual...",
@@ -1958,7 +1927,7 @@ addStroke(CustomItemInput, THEME.Border, 1)
 
 local CustomItemBtn = create("TextButton", {
     Size = UDim2.new(0, 70, 0, 26),
-    Position = UDim2.new(1, -82, 0, 82),
+    Position = UDim2.new(1, -82, 0, 76),
     BackgroundColor3 = THEME.Accent,
     Font = Enum.Font.GothamBold,
     Text = "Gunakan Custom",
@@ -1971,8 +1940,8 @@ addCorner(CustomItemBtn, 6)
 addStroke(CustomItemBtn, THEME.Border, 1)
 
 local ModalScroll = create("ScrollingFrame", {
-    Position = UDim2.fromOffset(12, 118),
-    Size = UDim2.new(1, -24, 1, -128),
+    Position = UDim2.fromOffset(12, 132),
+    Size = UDim2.new(1, -24, 1, -142),
     BackgroundTransparency = 1,
     BorderSizePixel = 0,
     ScrollBarThickness = 4,
@@ -1995,31 +1964,13 @@ local conn = nil
 local function openItemPickerModal(categoryFilter, onPicked)
     currentOnPicked = onPicked
     currentPickerCategory = categoryFilter or "Pet"
-    ModalTitle.Text = "Pilih Item (" .. tostring(currentPickerCategory) .. ")"
     ModalSearch.Text = ""
     CustomItemInput.Text = ""
-
-    -- Tampilkan modal terlebih dahulu. Pengambilan data katalog tidak boleh
-    -- menggagalkan pembukaan popup jika modul game berubah format.
-    ModalOverlay.Visible = true
-    ModalOverlay.Active = true
-    ModalOverlay.ZIndex = 100
-    ModalBox.ZIndex = 101
-    ModalTitle.ZIndex = 102
-    ModalClose.ZIndex = 102
-    ModalSearch.ZIndex = 102
-    ManualLabel.ZIndex = 102
-    CustomItemInput.ZIndex = 102
-    CustomItemBtn.ZIndex = 102
-    ModalScroll.ZIndex = 102
-
     local seen = {}
     local items = {}
+
     local function pushItem(rawName, cat, extraLabel)
-        if rawName == nil then return end
-        rawName = tostring(rawName)
-        cat = tostring(cat or "Pet")
-        if rawName == "" then return end
+        if not rawName or rawName == "" then return end
         local key = cat .. ":" .. rawName
         if seen[key] then return end
         seen[key] = true
@@ -2034,150 +1985,130 @@ local function openItemPickerModal(categoryFilter, onPicked)
         pushItem("ALL", "Any", " (Semua Item)")
     end
 
-    -- Setiap sumber data diproses terpisah agar kegagalan satu modul tidak
-    -- menghentikan picker atau menghalangi sumber data yang lain.
-    local inventoryOk, allItems = pcall(getAllInventoryItems, false)
-    if inventoryOk and type(allItems) == "table" then
-        for _, it in pairs(allItems) do
-            if type(it) == "table" then
-                local rawName = it.RawName or it.DisplayName or it.Name
-                if (categoryFilter == "Pet" or categoryFilter == "Any") and it.Type == "Pet" then
-                    pushItem(rawName, "Pet", " (Inventory)")
-                elseif (categoryFilter == "Holdable" or categoryFilter == "Any") and it.Type == "Holdable" then
-                    pushItem(rawName, "Holdable", " (Inventory)")
-                end
+    -- Ambil item langsung dari inventory pemain (sumber utama)
+    -- Picker harus menampilkan seluruh isi inventory, termasuk favorit/locked/
+    -- item yang sudah ter-listing. Pengecualian tersebut tetap diterapkan oleh
+    -- autoSellStep melalui getAllInventoryItems(false), bukan pada daftar pilihan.
+    local allItems = getAllInventoryItems(true)
+    for _, it in ipairs(allItems) do
+        if categoryFilter == "Pet" or categoryFilter == "Any" then
+            if it.Type == "Pet" then
+                pushItem(it.RawName, "Pet", " (Bag: x1)")
+            end
+        end
+        if categoryFilter == "Holdable" or categoryFilter == "Any" then
+            if it.Type == "Holdable" then
+                pushItem(it.RawName, "Holdable", " (Bag: x1)")
             end
         end
     end
 
+    -- Tambahkan dari PetList module game jika tersedia (untuk item yang mungkin belum di inventory)
     if categoryFilter == "Pet" or categoryFilter == "Any" then
-        if type(PetList) == "table" then
-            for pName, petInfo in pairs(PetList) do
-                local name = (type(petInfo) == "table" and (petInfo.Name or petInfo.DisplayName or petInfo.PetType)) or pName
-                if type(name) == "string" or type(name) == "number" then
-                    pushItem(name, "Pet", " (Katalog Game)")
+        local petCatalog = getPetCatalog()
+        if next(petCatalog) ~= nil then
+            for pName in pairs(petCatalog) do
+                if not seen["Pet:" .. pName] then
+                    pushItem(pName, "Pet", " (Tidak di Inventory)")
                 end
             end
         end
     end
 
+    -- Tambahkan dari SeedData module game jika tersedia
     if categoryFilter == "Holdable" or categoryFilter == "Any" then
-        if type(SeedData) == "table" then
-            for seedName, seedInfo in pairs(SeedData) do
-                local name = (type(seedInfo) == "table" and (seedInfo.SeedName or seedInfo.ItemName or seedInfo.Name)) or seedName
-                if type(name) == "string" or type(name) == "number" then
-                    pushItem(name, "Holdable", " (Katalog Game)")
+        if SeedData then
+            for sName in pairs(SeedData) do
+                if not seen["Holdable:" .. sName] then
+                    pushItem(sName, "Holdable", " (Tidak di Inventory)")
                 end
             end
         end
     end
 
+    -- Urutkan: item di inventory dulu, lalu module game, lalu nama alfabetis
     table.sort(items, function(a, b)
-        local aInBag = string.find(a.Label or "", "Inventory", 1, true) ~= nil
-        local bInBag = string.find(b.Label or "", "Inventory", 1, true) ~= nil
+        local aInBag = string.find(a.Label or "", "Bag:") ~= nil
+        local bInBag = string.find(b.Label or "", "Bag:") ~= nil
         if aInBag ~= bInBag then return aInBag end
         if a.Category ~= b.Category then return a.Category < b.Category end
-        return string.lower(tostring(a.Name)) < string.lower(tostring(b.Name))
+        return tostring(a.Name) < tostring(b.Name)
     end)
 
     local function renderModal()
-        for _, child in ipairs(ModalScroll:GetChildren()) do
-            if child:IsA("TextButton") or (child:IsA("TextLabel") and child.Name == "EmptyMsg") then
-                child:Destroy()
-            end
+        for _, c in ipairs(ModalScroll:GetChildren()) do
+            if c:IsA("TextButton") or (c:IsA("TextLabel") and c.Name == "EmptyMsg") then c:Destroy() end
         end
-        local query = string.lower(tostring(ModalSearch.Text or ""))
-        local shown = 0
-        for idx, item in ipairs(items) do
-            if query == "" or string.find(string.lower(item.Label), query, 1, true) then
-                shown = shown + 1
-                local button = create("TextButton", {
+        local q = string.lower(ModalSearch.Text or "")
+        for idx, it in ipairs(items) do
+            if q == "" or string.find(string.lower(it.Label), q, 1, true) then
+                local b = create("TextButton", {
                     Size = UDim2.new(1, -6, 0, 26),
                     BackgroundColor3 = THEME.BgCard,
                     Font = Enum.Font.GothamBold,
-                    Text = "  " .. item.Label,
+                    Text = "  " .. it.Label,
                     TextSize = 11,
                     TextColor3 = THEME.TextPrimary,
                     TextXAlignment = Enum.TextXAlignment.Left,
                     TextTruncate = Enum.TextTruncate.AtEnd,
                     LayoutOrder = idx,
-                    ZIndex = 103,
+                    ZIndex = 33,
                     Parent = ModalScroll,
                 })
-                addCorner(button, 6)
-                addStroke(button, THEME.Border, 1)
-                button.MouseButton1Click:Connect(function()
+                addCorner(b, 6)
+                addStroke(b, THEME.Border, 1)
+                b.MouseButton1Click:Connect(function()
                     ModalOverlay.Visible = false
-                    if type(currentOnPicked) == "function" then
-                        currentOnPicked(item.Name, item.Category)
-                    end
+                    onPicked(it.Name, it.Category)
                 end)
             end
         end
-
-        if shown == 0 then
-            create("TextLabel", {
-                Name = "EmptyMsg",
-                Size = UDim2.new(1, -12, 0, 58),
-                BackgroundTransparency = 1,
-                Font = Enum.Font.Gotham,
-                TextWrapped = true,
-                Text = (#items == 0)
-                    and "Daftar katalog tidak berhasil dibaca atau kosong.\nKetik nama item di kolom manual di atas lalu tekan Gunakan Custom."
-                    or "Item tidak ditemukan. Coba kata kunci lain atau gunakan nama manual.",
-                TextColor3 = THEME.TextMuted,
-                TextSize = 11,
-                TextXAlignment = Enum.TextXAlignment.Center,
-                ZIndex = 103,
-                Parent = ModalScroll,
-            })
-        end
     end
 
+    ModalTitle.Text = "Pilih Item (" .. tostring(categoryFilter) .. ")"
     if conn then
         conn:Disconnect()
         conn = nil
     end
     conn = ModalSearch:GetPropertyChangedSignal("Text"):Connect(function()
-        if ModalOverlay.Visible then
-            renderModal()
+        if not ModalOverlay.Visible then
+            if conn then conn:Disconnect() end
+            conn = nil
+            return
         end
+        renderModal()
     end)
+    renderModal()
 
-    local renderOk, renderErr = pcall(renderModal)
-    if not renderOk then
-        warn("[R-HUB Market] Gagal merender daftar item: " .. tostring(renderErr))
-        for _, child in ipairs(ModalScroll:GetChildren()) do
-            if child:IsA("TextButton") or (child:IsA("TextLabel") and child.Name == "EmptyMsg") then child:Destroy() end
-        end
-        create("TextLabel", {
+    -- Tampilkan pesan jika daftar kosong
+    if #items == 0 and ModalSearch.Text == "" then
+        local emptyLabel = create("TextLabel", {
             Name = "EmptyMsg",
-            Size = UDim2.new(1, -12, 0, 58),
+            Size = UDim2.new(1, -24, 0, 60),
+            Position = UDim2.fromOffset(12, 140),
             BackgroundTransparency = 1,
             Font = Enum.Font.Gotham,
-            TextWrapped = true,
-            Text = "Terjadi kesalahan saat memuat daftar.\nGunakan kolom nama manual di atas.",
+            Text = "Tidak ada item tersedia dari data game.\nKetik nama pet/buah di kotak di atas,\nkemudian klik tombol ""Gunakan Custom"".",
             TextColor3 = THEME.TextMuted,
             TextSize = 11,
-            ZIndex = 103,
+            TextXAlignment = Enum.TextXAlignment.Center,
+            ZIndex = 33,
             Parent = ModalScroll,
         })
     end
+
+    CustomItemBtn.MouseButton1Click:Connect(function()
+        local customName = tostring(CustomItemInput.Text or ""):gsub("^%s+", ""):gsub("%s+$", "")
+        if customName == "" then
+            setStatus("Masukkan nama item terlebih dahulu!")
+            return
+        end
+        ModalOverlay.Visible = false
+        onPicked(customName, categoryFilter)
+    end)
+
+    ModalOverlay.Visible = true
 end
--- Satu koneksi permanen; callback memakai pilihan modal yang sedang aktif.
-CustomItemBtn.MouseButton1Click:Connect(function()
-    local customName = tostring(CustomItemInput.Text or ""):gsub("^%s+", ""):gsub("%s+$", "")
-    if customName == "" then
-        setStatus("Masukkan nama item terlebih dahulu!")
-        return
-    end
-    if type(currentOnPicked) ~= "function" then
-        setStatus("Picker item belum siap. Buka kembali pilihan item.")
-        return
-    end
-    ModalOverlay.Visible = false
-    currentOnPicked(customName, currentPickerCategory)
-end)
 
 --// =====================================================
 --// PAGE 1: MARKET (Sub-tabs + Bottom ON/OFF Bar)
@@ -2366,6 +2297,7 @@ local function buildAutoSellTab()
 
     local draftCategory = "Pet"
     local draftItemName = "Mimic Octopus"
+    local editingSellIdx = nil -- index aturan yang sedang diedit, nil = tambah baru
 
     local catBtn = create("TextButton", {
         Size = UDim2.fromOffset(72, 24),
@@ -2661,6 +2593,7 @@ local function buildAutoSellTab()
             end)
             delBtn.MouseButton1Click:Connect(function()
                 table.remove(State.Config.SellRules, idx)
+                if editingSellIdx == idx then editingSellIdx = nil end
                 saveConfig()
                 renderSellRules()
             end)
@@ -2690,8 +2623,16 @@ local function buildAutoSellTab()
             Price = price,
         }
 
-        table.insert(State.Config.SellRules, ruleData)
-        setStatus("Rule jualan disimpan: " .. itemName .. " @ " .. formatComma(price))
+        if editingSellIdx then
+            State.Config.SellRules[editingSellIdx] = ruleData
+            editingSellIdx = nil
+            saveRuleBtn.Text = "+ Save & Tambah ke List Jualan"
+            saveRuleBtn.BackgroundColor3 = THEME.Accent
+            setStatus("Aturan jualan diupdate: " .. itemName)
+        else
+            table.insert(State.Config.SellRules, ruleData)
+            setStatus("Rule jualan disimpan: " .. itemName .. " @ " .. formatComma(price))
+        end
         saveConfig()
         renderSellRules()
     end)
@@ -2755,6 +2696,7 @@ local function buildAutoBuyTab()
 
     local buyCategory = "Pet"
     local buyTargetName = "ALL"
+    local editingBuyIdx = nil -- index aturan beli yang sedang diedit, nil = tambah baru
 
     local pickBuyBtn = create("TextButton", {
         Size = UDim2.new(1, -238, 0, 24),
@@ -3055,6 +2997,7 @@ local function buildAutoBuyTab()
             end)
             delBtn.MouseButton1Click:Connect(function()
                 table.remove(State.Config.BuyRules, idx)
+                if editingBuyIdx == idx then editingBuyIdx = nil end
                 saveConfig()
                 renderBuyRules()
             end)
@@ -3079,8 +3022,16 @@ local function buildAutoBuyTab()
             MaxPrice = maxP,
         }
 
-        table.insert(State.Config.BuyRules, ruleData)
-        setStatus("Target Auto Buy disimpan: " .. tostring(buyTargetName) .. " <= " .. formatComma(maxP))
+        if editingBuyIdx then
+            State.Config.BuyRules[editingBuyIdx] = ruleData
+            editingBuyIdx = nil
+            addBuyBtn.Text = "+ Tambah Target Auto Buy"
+            addBuyBtn.BackgroundColor3 = THEME.Accent
+            setStatus("Target beli diupdate: " .. tostring(buyTargetName))
+        else
+            table.insert(State.Config.BuyRules, ruleData)
+            setStatus("Target Auto Buy disimpan: " .. tostring(buyTargetName) .. " <= " .. formatComma(maxP))
+        end
         saveConfig()
         renderBuyRules()
     end)
@@ -3852,22 +3803,14 @@ if State.Config.WasRunning and State.Config.AutoResumeAfterHop then
     spawn(function()
         setStatus("Auto-Resume setelah Hop Server...")
         local deadline = os.clock() + 15
-        local ready = false
         while os.clock() < deadline do
-            if LocalPlayer.Character and isInTradeWorld() and getBoothsData() ~= nil then
-                ready = true
+            if LocalPlayer.Character and (not isInTradeWorld() or getBoothsData() ~= nil) then
                 break
             end
             wait(0.35)
         end
-        if ready and State.Config.WasRunning and State.Config.AutoResumeAfterHop then
-            wait(0.8)
-            startMarket()
-        else
-            setStatus("Auto-Resume dibatalkan: Trade World belum siap.")
-            State.Config.WasRunning = false
-            saveConfig()
-        end
+        wait(0.8)
+        startMarket()
     end)
 end
 
