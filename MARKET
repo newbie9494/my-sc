@@ -15,7 +15,7 @@
     7. Anti-AFK (seperti R-HUB Auto Hatch)
 ]]
 
-repeat wait(0.2) until game:IsLoaded()
+repeat task.wait(0.2) until game:IsLoaded()
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -44,7 +44,7 @@ local function safeRequire(inst)
     return nil
 end
 
-local DataService = safeRequire(Modules and Modules:FindFirstChild("DataService"))
+local DataService = Modules and safeRequire(Modules:FindFirstChild("DataService"))
 local ReplicationReciever = Modules and safeRequire(Modules:FindFirstChild("ReplicationReciever"))
 local TeleportUIController = Modules and safeRequire(Modules:FindFirstChild("TeleportUIController"))
 local ItemNameFinder = Modules and safeRequire(Modules:FindFirstChild("ItemNameFinder"))
@@ -56,11 +56,12 @@ local TradeWorldController = safeRequire(TradeControllers and TradeControllers:F
 
 local TradeBoothsData = DataFolder and safeRequire(DataFolder:FindFirstChild("TradeBoothsData"))
 local TradeWorldData = DataFolder and safeRequire(DataFolder:FindFirstChild("TradeWorldData"))
-local PetRegistry = safeRequire(DataFolder and DataFolder:FindFirstChild("PetRegistry"))
+local PetRegistryModule = DataFolder and DataFolder:FindFirstChild("PetRegistry")
+local PetRegistry = safeRequire(PetRegistryModule)
 local PetList = (PetRegistry and PetRegistry.PetList) or {}
-local PetMutationRegistry = safeRequire(Modules and Modules:FindFirstChild("PetMutationRegistry"))
+local PetMutationRegistry = safeRequire(PetRegistryModule and PetRegistryModule:FindFirstChild("PetMutationRegistry"))
 local PetUtilities = safeRequire(Modules and Modules:FindFirstChild("PetServices") and Modules.PetServices:FindFirstChild("PetUtilities"))
-local SeedData = safeRequire(DataFolder and DataFolder:FindFirstChild("SeedData")) or {}
+local SeedData = (DataFolder and safeRequire(DataFolder:FindFirstChild("SeedData"))) or {}
 local InventoryServiceEnums = safeRequire(DataFolder and DataFolder:FindFirstChild("EnumRegistry") and DataFolder.EnumRegistry:FindFirstChild("InventoryServiceEnums")) or {}
 
 local TradeEvents = GameEvents and GameEvents:WaitForChild("TradeEvents", 10)
@@ -350,7 +351,7 @@ end
 local function getMyListingCount()
     local cnt = 0
     for _ in pairs(getMyListingsMap()) do
-        cnt = cnt + 1
+        cnt += 1
     end
     return cnt
 end
@@ -385,10 +386,10 @@ local function getPetWeightFromData(petEntry)
             return PetUtilities:CalculateWeight(bw, lvl, petEntry.PetType)
         end)
         if ok and type(w) == "number" then
-            return math.floor((w * 100) + 0.5) / 100
+            return math.round(w * 100) / 100
         end
     end
-    return math.floor(((bw + bw * 0.1 * lvl) * 100) + 0.5) / 100
+    return math.round((bw + bw * 0.1 * lvl) * 100) / 100
 end
 
 local function getHoldableWeightFromData(itemData)
@@ -403,7 +404,7 @@ local function getHoldableWeightFromData(itemData)
         end
     end
     local mult = tonumber(itemData.WeightMultiplier) or 1
-    return math.floor(((baseW * mult) * 100) + 0.5) / 100
+    return math.round((baseW * mult) * 100) / 100
 end
 
 local function getHoldableMutationsText(itemData)
@@ -464,9 +465,9 @@ local function getBoothCenterAndPortal()
         for _, m in ipairs(boothsFolder:GetChildren()) do
             local ok, cf = pcall(function() return m:GetPivot() end)
             if ok and cf then
-                sumX = sumX + cf.Position.X
-                sumZ = sumZ + cf.Position.Z
-                count = count + 1
+                sumX += cf.Position.X
+                sumZ += cf.Position.Z
+                count += 1
             end
         end
     end
@@ -607,7 +608,7 @@ local function addTxLog(kind, text)
         table.remove(State.Session.TxLogs)
     end
     if OnLogUpdatedCallback then
-        spawn(OnLogUpdatedCallback)
+        task.defer(OnLogUpdatedCallback)
     end
 end
 
@@ -743,13 +744,13 @@ local function handleTransaction(tx)
 
     if isSeller then
         State.Session.LastSaleTime = os.clock()
-        State.Session.TotalSold = State.Session.TotalSold + 1
-        State.Session.TokensEarned = State.Session.TokensEarned + price
+        State.Session.TotalSold += 1
+        State.Session.TokensEarned += price
         local buyerName = (tx.buyer and tx.buyer.username) or "?"
         addTxLog("SOLD", string.format("%s terjual ke @%s (%s Tokens)", friendly, buyerName, formatComma(price)))
         if State.Config.WebhookEnabled and State.Config.WebhookSold then
-            spawn(function()
-                wait(0.25)
+            task.spawn(function()
+                task.wait(0.25)
                 sendDiscordEmbed(
                     "R-HUB — Market Sold",
                     formatTransactionWebhookDesc("SOLD", tx),
@@ -758,13 +759,13 @@ local function handleTransaction(tx)
             end)
         end
     elseif isBuyer then
-        State.Session.TotalBought = State.Session.TotalBought + 1
-        State.Session.TokensSpent = State.Session.TokensSpent + price
+        State.Session.TotalBought += 1
+        State.Session.TokensSpent += price
         local sellerName = (tx.seller and tx.seller.username) or "?"
         addTxLog("BOUGHT", string.format("Beli %s dari @%s (%s Tokens)", friendly, sellerName, formatComma(price)))
         if State.Config.WebhookEnabled and State.Config.WebhookBought then
-            spawn(function()
-                wait(0.25)
+            task.spawn(function()
+                task.wait(0.25)
                 sendDiscordEmbed(
                     "R-HUB — Market Bought",
                     formatTransactionWebhookDesc("BOUGHT", tx),
@@ -787,11 +788,11 @@ local disconnectNotified = false
 local function onDisconnectedEvent(reason)
     if disconnectNotified then return end
     disconnectNotified = true
-    spawn(function()
+    task.spawn(function()
         sendDisconnectWebhook(reason)
     end)
     if State.Config.AutoRejoin then
-        delay(2.0, function()
+        task.delay(2.0, function()
             pcall(function()
                 if game.JobId and game.JobId ~= "" then
                     TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, LocalPlayer)
@@ -809,7 +810,7 @@ GuiService.ErrorMessageChanged:Connect(function(msg)
     end
 end)
 
-spawn(function()
+task.spawn(function()
     if not CoreGui then return end
     local promptGui = CoreGui:FindFirstChild("RobloxPromptGui")
     if promptGui then
@@ -817,7 +818,7 @@ spawn(function()
         if overlay then
             overlay.ChildAdded:Connect(function(child)
                 if child.Name == "ErrorPrompt" then
-                    wait(0.15)
+                    task.wait(0.15)
                     local msg = "Disconnected from server"
                     pcall(function()
                         local lbl = child:FindFirstChild("ErrorMessage", true)
@@ -987,15 +988,15 @@ local function queueScriptForNextServer()
     local custom = tostring(State.Config.HopBootstrapCode or ""):gsub("^%s+", ""):gsub("%s+$", "")
     if custom ~= "" then
         if custom:match("^https?://") then
-            codeToQueue = string.format('spawn(function() repeat wait(0.4) until game:IsLoaded(); loadstring(game:HttpGet(%q))() end)', custom)
+            codeToQueue = string.format('task.spawn(function() repeat task.wait(0.4) until game:IsLoaded(); loadstring(game:HttpGet(%q))() end)', custom)
         else
             codeToQueue = custom
         end
     elseif typeof(isfile) == "function" and typeof(readfile) == "function" then
         if isfile("RHub_Market.lua") then
-            codeToQueue = 'spawn(function() repeat wait(0.4) until game:IsLoaded(); loadstring(readfile("RHub_Market.lua"))() end)'
+            codeToQueue = 'task.spawn(function() repeat task.wait(0.4) until game:IsLoaded(); loadstring(readfile("RHub_Market.lua"))() end)'
         elseif isfile("R-HUB/RHub_Market.lua") then
-            codeToQueue = 'spawn(function() repeat wait(0.4) until game:IsLoaded(); loadstring(readfile("R-HUB/RHub_Market.lua"))() end)'
+            codeToQueue = 'task.spawn(function() repeat task.wait(0.4) until game:IsLoaded(); loadstring(readfile("R-HUB/RHub_Market.lua"))() end)'
         end
     end
 
@@ -1088,7 +1089,7 @@ local function performServerHop()
         pcall(function() TeleportService:Teleport(game.PlaceId, LocalPlayer) end)
     end
 
-    delay(8, function()
+    task.delay(8, function()
         isHopping = false
     end)
 end
@@ -1114,11 +1115,11 @@ local function ensureBoothStep()
             local equipRE = skinSvc and skinSvc:FindFirstChild("Equip")
             if equipRE then
                 pcall(function() equipRE:FireServer("Default") end)
-                wait(0.15)
+                task.wait(0.15)
             end
         end
         teleportNearBooth(best.Model)
-        wait(0.35)
+        task.wait(0.35)
         ClaimBoothRE:FireServer(best.Model)
 
         local deadline = os.clock() + 3.5
@@ -1127,7 +1128,7 @@ local function ensureBoothStep()
                 addTxLog("INFO", "Berhasil claim booth barisan " .. rowLabel)
                 return true
             end
-            wait(0.2)
+            task.wait(0.2)
         end
         return getMyBoothUUID() ~= nil
     elseif State.Config.AutoMoveToFront then
@@ -1140,13 +1141,13 @@ local function ensureBoothStep()
                 local unclaimDeadline = os.clock() + 3.0
                 while State.Running and os.clock() < unclaimDeadline do
                     if not getMyBoothUUID() then break end
-                    wait(0.15)
+                    task.wait(0.15)
                 end
-                wait(0.25)
+                task.wait(0.25)
                 if not State.Running then return false end
 
                 teleportNearBooth(emptyFront.Model)
-                wait(0.35)
+                task.wait(0.35)
                 ClaimBoothRE:FireServer(emptyFront.Model)
 
                 local claimDeadline = os.clock() + 3.5
@@ -1155,7 +1156,7 @@ local function ensureBoothStep()
                         addTxLog("INFO", "Pindah otomatis ke booth barisan Depan!")
                         return true
                     end
-                    wait(0.2)
+                    task.wait(0.2)
                 end
             end
         end
@@ -1218,9 +1219,9 @@ local function autoSellStep()
                 end)
                 if okCall and res then
                     -- Successfully listed
-                    wait(delaySec)
+                    task.wait(delaySec)
                 else
-                    wait(0.25)
+                    task.wait(0.25)
                 end
                 break
             end
@@ -1284,7 +1285,7 @@ local function autoBuyStep()
                                         local bm = boothsFolder and boothsFolder:FindFirstChild(boothUUID)
                                         if bm then
                                             teleportNearBooth(bm)
-                                            wait(0.25)
+                                            task.wait(0.25)
                                         end
                                     end
                                     local okBuy, resBuy = pcall(function()
@@ -1293,7 +1294,7 @@ local function autoBuyStep()
                                     if okBuy and resBuy then
                                         RecentSelfPurchases[listingUUID] = os.clock()
                                     end
-                                    wait(delaySec)
+                                    task.wait(delaySec)
                                     break
                                 end
                             end
@@ -1311,7 +1312,7 @@ local function updateStartStopVisuals()
     if State.Running then
         StartBtn.BackgroundColor3 = THEME.Accent
         StartBtn.TextColor3 = THEME.TextDark
-        StartBtn.Text = "* ON (RUNNING)"
+        StartBtn.Text = "⚡ ON (RUNNING)"
         if StartStroke then
             StartStroke.Color = THEME.AccentBright
             StartStroke.Thickness = 1.5
@@ -1325,7 +1326,7 @@ local function updateStartStopVisuals()
     else
         StartBtn.BackgroundColor3 = THEME.BgDimBtn
         StartBtn.TextColor3 = THEME.TextMuted
-        StartBtn.Text = "* ON (START)"
+        StartBtn.Text = "⚡ ON (START)"
         if StartStroke then
             StartStroke.Color = THEME.Border
             StartStroke.Thickness = 1
@@ -1352,12 +1353,12 @@ local function startMarket()
     updateStartStopVisuals()
     setStatus("Memulai R-HUB Market...")
 
-    spawn(function()
+    task.spawn(function()
         while State.Running do
             local ok, err = pcall(function()
                 if not isInTradeWorld() then
                     setStatus("Bukan di Trade World! Silakan masuk Trade World")
-                    wait(2)
+                    task.wait(2)
                     return
                 end
 
@@ -1380,7 +1381,7 @@ local function startMarket()
                     if idleSec >= hopSec then
                         addTxLog("INFO", string.format("Tidak ada penjualan selama %d menit -> Hop Server!", math.floor(hopSec / 60)))
                         performServerHop()
-                        wait(5)
+                        task.wait(5)
                         return
                     end
                 end
@@ -1389,9 +1390,9 @@ local function startMarket()
             if not ok then
                 warn("[R-HUB Market] Loop Error:", err)
                 setStatus("Error: " .. tostring(err))
-                wait(1.5)
+                task.wait(1.5)
             end
-            wait(0.8)
+            task.wait(0.8)
         end
         setStatus("OFF / IDLE")
     end)
@@ -1692,7 +1693,7 @@ local MinimizeBtn = create("TextButton", {
     Position = UDim2.new(1, -34, 0, 6),
     BackgroundColor3 = THEME.BgCard,
     Font = Enum.Font.GothamBold,
-    Text = "-",
+    Text = "−",
     TextSize = 16,
     TextColor3 = THEME.TextPrimary,
     Parent = Header,
@@ -1818,7 +1819,7 @@ local ModalOverlay = create("TextButton", {
 })
 
 local ModalBox = create("Frame", {
-    Size = UDim2.fromOffset(420, 400),
+    Size = UDim2.fromOffset(420, 320),
     Position = UDim2.new(0.5, -210, 0.5, -160),
     BackgroundColor3 = THEME.BgMain,
     ZIndex = 31,
@@ -1845,7 +1846,7 @@ local ModalClose = create("TextButton", {
     Position = UDim2.new(1, -30, 0, 8),
     BackgroundColor3 = THEME.BgCard,
     Font = Enum.Font.GothamBold,
-    Text = "X",
+    Text = "✕",
     TextSize = 12,
     TextColor3 = THEME.TextPrimary,
     ZIndex = 32,
@@ -1870,52 +1871,9 @@ local ModalSearch = create("TextBox", {
 addCorner(ModalSearch, 6)
 addStroke(ModalSearch, THEME.Border, 1)
 
-
-local ManualLabel = create("TextLabel", {
-    Size = UDim2.new(1, -24, 0, 16),
-    Position = UDim2.fromOffset(12, 62),
-    BackgroundTransparency = 1,
-    Font = Enum.Font.GothamBold,
-    Text = "?? Masukkan Nama Manual:",
-    TextColor3 = THEME.TextSecondary,
-    TextSize = 10,
-    TextXAlignment = Enum.TextXAlignment.Left,
-    ZIndex = 32,
-    Parent = ModalBox,
-})
-local CustomItemInput = create("TextBox", {
-    Position = UDim2.fromOffset(12, 68),
-    BackgroundColor3 = THEME.BgInput,
-    Font = Enum.Font.Gotham,
-    PlaceholderText = "Ketik nama item secara manual...",
-    PlaceholderColor3 = THEME.TextMuted,
-    Text = "",
-    TextSize = 11,
-    TextColor3 = THEME.TextPrimary,
-    ClearTextOnFocus = false,
-    ZIndex = 32,
-    Parent = ModalBox,
-})
-addCorner(CustomItemInput, 6)
-addStroke(CustomItemInput, THEME.Border, 1)
-
-local CustomItemBtn = create("TextButton", {
-    Size = UDim2.new(0, 70, 0, 26),
-    Position = UDim2.new(1, -82, 0, 76),
-    BackgroundColor3 = THEME.Accent,
-    Font = Enum.Font.GothamBold,
-    Text = "Gunakan Custom",
-    TextSize = 10,
-    TextColor3 = THEME.TextDark,
-    ZIndex = 32,
-    Parent = ModalBox,
-})
-addCorner(CustomItemBtn, 6)
-addStroke(CustomItemBtn, THEME.Border, 1)
-
 local ModalScroll = create("ScrollingFrame", {
-    Position = UDim2.fromOffset(12, 132),
-    Size = UDim2.new(1, -24, 1, -142),
+    Size = UDim2.new(1, -24, 1, -78),
+    Position = UDim2.fromOffset(12, 70),
     BackgroundTransparency = 1,
     BorderSizePixel = 0,
     ScrollBarThickness = 4,
@@ -1931,15 +1889,8 @@ ModalClose.MouseButton1Click:Connect(function()
     ModalOverlay.Visible = false
 end)
 
-local currentOnPicked = nil
-local currentPickerCategory = "Pet"
-local conn = nil
-
 local function openItemPickerModal(categoryFilter, onPicked)
-    currentOnPicked = onPicked
-    currentPickerCategory = categoryFilter or "Pet"
     ModalSearch.Text = ""
-    CustomItemInput.Text = ""
     local seen = {}
     local items = {}
 
@@ -1959,55 +1910,52 @@ local function openItemPickerModal(categoryFilter, onPicked)
         pushItem("ALL", "Any", " (Semua Item)")
     end
 
-    -- Ambil item langsung dari inventory pemain (sumber utama)
-    local allItems = getAllInventoryItems(false)
-    for _, it in ipairs(allItems) do
-        if categoryFilter == "Pet" or categoryFilter == "Any" then
-            if it.Type == "Pet" then
-                pushItem(it.RawName, "Pet", " (Bag: x1)")
-            end
-        end
-        if categoryFilter == "Holdable" or categoryFilter == "Any" then
-            if it.Type == "Holdable" then
-                pushItem(it.RawName, "Holdable", " (Bag: x1)")
-            end
-        end
+    -- Count non-favorited items in player's bag
+    local bagCounts = {}
+    for _, it in ipairs(getAllInventoryItems(false)) do
+        local k = it.Type .. ":" .. it.RawName
+        bagCounts[k] = (bagCounts[k] or 0) + 1
     end
 
-    -- Tambahkan dari PetList module game jika tersedia (untuk item yang mungkin belum di inventory)
     if categoryFilter == "Pet" or categoryFilter == "Any" then
-        if PetList then
-            for pName in pairs(PetList) do
-                if not seen["Pet:" .. pName] then
-                    pushItem(pName, "Pet", " (Tidak di Inventory)")
-                end
+        for pName in pairs(PetList) do
+            local cnt = bagCounts["Pet:" .. pName] or 0
+            pushItem(pName, "Pet", cnt > 0 and (" (Bag: x" .. cnt .. ")") or "")
+        end
+        for _, it in ipairs(getAllInventoryItems(true)) do
+            if it.Type == "Pet" then
+                local cnt = bagCounts["Pet:" .. it.RawName] or 0
+                pushItem(it.RawName, "Pet", cnt > 0 and (" (Bag: x" .. cnt .. ")") or "")
             end
         end
     end
 
-    -- Tambahkan dari SeedData module game jika tersedia
     if categoryFilter == "Holdable" or categoryFilter == "Any" then
-        if SeedData then
-            for sName in pairs(SeedData) do
-                if not seen["Holdable:" .. sName] then
-                    pushItem(sName, "Holdable", " (Tidak di Inventory)")
-                end
+        for sName in pairs(SeedData) do
+            local cnt = bagCounts["Holdable:" .. sName] or 0
+            pushItem(sName, "Holdable", cnt > 0 and (" (Bag: x" .. cnt .. ")") or "")
+        end
+        for _, it in ipairs(getAllInventoryItems(true)) do
+            if it.Type == "Holdable" then
+                local cnt = bagCounts["Holdable:" .. it.RawName] or 0
+                pushItem(it.RawName, "Holdable", cnt > 0 and (" (Bag: x" .. cnt .. ")") or "")
             end
         end
     end
 
-    -- Urutkan: item di inventory dulu, lalu module game, lalu nama alfabetis
     table.sort(items, function(a, b)
-        local aInBag = string.find(a.Label or "", "Bag:") ~= nil
-        local bInBag = string.find(b.Label or "", "Bag:") ~= nil
-        if aInBag ~= bInBag then return aInBag end
+        if a.Category == "Any" then return true end
+        if b.Category == "Any" then return false end
+        local ca = bagCounts[a.Category .. ":" .. a.Name] or 0
+        local cb = bagCounts[b.Category .. ":" .. b.Name] or 0
+        if (ca > 0) ~= (cb > 0) then return ca > 0 end
         if a.Category ~= b.Category then return a.Category < b.Category end
         return a.Name < b.Name
     end)
 
     local function renderModal()
         for _, c in ipairs(ModalScroll:GetChildren()) do
-            if c:IsA("TextButton") or (c:IsA("TextLabel") and c.Name == "EmptyMsg") then c:Destroy() end
+            if c:IsA("TextButton") then c:Destroy() end
         end
         local q = string.lower(ModalSearch.Text or "")
         for idx, it in ipairs(items) do
@@ -2036,47 +1984,15 @@ local function openItemPickerModal(categoryFilter, onPicked)
     end
 
     ModalTitle.Text = "Pilih Item (" .. tostring(categoryFilter) .. ")"
-    if conn then
-        conn:Disconnect()
-        conn = nil
-    end
+    local conn
     conn = ModalSearch:GetPropertyChangedSignal("Text"):Connect(function()
         if not ModalOverlay.Visible then
-            if conn then conn:Disconnect() end
-            conn = nil
+            conn:Disconnect()
             return
         end
         renderModal()
     end)
     renderModal()
-
-    -- Tampilkan pesan jika daftar kosong
-    if #items == 0 and ModalSearch.Text == "" then
-        local emptyLabel = create("TextLabel", {
-            Name = "EmptyMsg",
-            Size = UDim2.new(1, -24, 0, 60),
-            Position = UDim2.fromOffset(12, 140),
-            BackgroundTransparency = 1,
-            Font = Enum.Font.Gotham,
-            Text = "Tidak ada item tersedia dari data game.\nKetik nama pet/buah di kotak di atas,\nkemudian klik tombol ""Gunakan Custom"".",
-            TextColor3 = THEME.TextMuted,
-            TextSize = 11,
-            TextXAlignment = Enum.TextXAlignment.Center,
-            ZIndex = 33,
-            Parent = ModalScroll,
-        })
-    end
-
-    CustomItemBtn.MouseButton1Click:Connect(function()
-        local customName = tostring(CustomItemInput.Text or ""):gsub("^%s+", ""):gsub("%s+$", "")
-        if customName == "" then
-            setStatus("Masukkan nama item terlebih dahulu!")
-            return
-        end
-        ModalOverlay.Visible = false
-        onPicked(customName, categoryFilter)
-    end)
-
     ModalOverlay.Visible = true
 end
 
@@ -2118,7 +2034,7 @@ StartBtn = create("TextButton", {
     Position = UDim2.fromOffset(0, 3),
     BackgroundColor3 = THEME.BgDimBtn,
     Font = Enum.Font.GothamBlack,
-    Text = "* ON (START)",
+    Text = "⚡ ON (START)",
     TextSize = 11,
     TextColor3 = THEME.TextMuted,
     Parent = BottomBar,
@@ -2251,7 +2167,7 @@ local function buildAutoSellTab()
         Position = UDim2.fromOffset(8, 6),
         BackgroundColor3 = State.Config.AutoSell and THEME.Accent or THEME.BgInput,
         Font = Enum.Font.GothamBold,
-        Text = State.Config.AutoSell and "OK Auto Sell: ON" or "X Auto Sell: OFF",
+        Text = State.Config.AutoSell and "✓ Auto Sell: ON" or "✗ Auto Sell: OFF",
         TextSize = 10,
         TextColor3 = State.Config.AutoSell and THEME.TextDark or THEME.TextSecondary,
         Parent = formCard,
@@ -2262,12 +2178,11 @@ local function buildAutoSellTab()
         saveConfig()
         autoSellToggle.BackgroundColor3 = State.Config.AutoSell and THEME.Accent or THEME.BgInput
         autoSellToggle.TextColor3 = State.Config.AutoSell and THEME.TextDark or THEME.TextSecondary
-        autoSellToggle.Text = State.Config.AutoSell and "OK Auto Sell: ON" or "X Auto Sell: OFF"
+        autoSellToggle.Text = State.Config.AutoSell and "✓ Auto Sell: ON" or "✗ Auto Sell: OFF"
     end)
 
     local draftCategory = "Pet"
     local draftItemName = "Mimic Octopus"
-    local editingSellIdx = nil -- index aturan yang sedang diedit, nil = tambah baru
 
     local catBtn = create("TextButton", {
         Size = UDim2.fromOffset(72, 24),
@@ -2287,7 +2202,7 @@ local function buildAutoSellTab()
         Position = UDim2.fromOffset(214, 6),
         BackgroundColor3 = THEME.BgInput,
         Font = Enum.Font.GothamBold,
-        Text = "Select Pet/Fruit... v",
+        Text = "Select Pet/Fruit... ▼",
         TextSize = 10,
         TextColor3 = THEME.TextPrimary,
         TextTruncate = Enum.TextTruncate.AtEnd,
@@ -2330,12 +2245,12 @@ local function buildAutoSellTab()
         if draftCategory == "Pet" then
             draftCategory = "Holdable"
             catBtn.Text = "Type: Fruit"
-            pickItemBtn.Text = "Pilih Buah / Plant... v"
+            pickItemBtn.Text = "Pilih Buah / Plant... ▼"
             draftItemName = ""
         else
             draftCategory = "Pet"
             catBtn.Text = "Type: Pet"
-            pickItemBtn.Text = "Pilih Pet... v"
+            pickItemBtn.Text = "Pilih Pet... ▼"
             draftItemName = ""
         end
     end)
@@ -2347,7 +2262,7 @@ local function buildAutoSellTab()
                 draftCategory = chosenCat
                 catBtn.Text = (chosenCat == "Pet") and "Type: Pet" or "Type: Fruit"
             end
-            pickItemBtn.Text = chosenName .. " v"
+            pickItemBtn.Text = chosenName .. " ▼"
         end)
     end)
 
@@ -2386,7 +2301,7 @@ local function buildAutoSellTab()
 
         for idx, r in ipairs(rules) do
             local row = create("Frame", {
-                Size = UDim2.new(1, -6, 0, 62),
+                Size = UDim2.new(1, -6, 0, 32),
                 BackgroundColor3 = THEME.BgCard,
                 LayoutOrder = idx,
                 Parent = listScroll,
@@ -2407,154 +2322,34 @@ local function buildAutoSellTab()
             addCorner(toggleBtn, 5)
 
             local typeTag = (r.Category == "Pet") and "PET" or "FRUIT"
-            -- age info handled inline below
-            create("TextLabel", {
-                Size = UDim2.new(0, 22, 0, 16),
-                Position = UDim2.fromOffset(192, 6),
-                BackgroundTransparency = 1,
-                Font = Enum.Font.Gotham,
-                Text = "KG",
-                TextColor3 = THEME.TextMuted,
-                TextSize = 10,
-                Parent = row,
-            })
-
-            local wMinInput = create("TextBox", {
-                Size = UDim2.new(0, 40, 0, 18),
-                Position = UDim2.fromOffset(216, 4),
-                BackgroundColor3 = THEME.BgInput,
-                Font = Enum.Font.GothamSemibold,
-                Text = tostring(r.WeightMin or 0),
-                TextColor3 = THEME.TextPrimary,
-                TextSize = 10,
-                ClearTextOnFocus = false,
-                Parent = row,
-            })
-            addCorner(wMinInput, 4)
-            addStroke(wMinInput, THEME.Border, 1)
+            local ageInfo = (r.Category == "Pet") and string.format("Age %g-%g | ", r.AgeMin or 1, r.AgeMax or 999) or ""
+            local desc = string.format("[%s] %s | %g-%g KG | %s%s T",
+                typeTag, tostring(r.ItemName), r.WeightMin or 0, r.WeightMax or 9999, ageInfo, formatComma(r.Price or 1))
 
             create("TextLabel", {
-                Size = UDim2.new(0, 8, 0, 16),
-                Position = UDim2.fromOffset(258, 6),
+                Size = UDim2.new(1, -66, 1, 0),
+                Position = UDim2.fromOffset(34, 0),
                 BackgroundTransparency = 1,
-                Font = Enum.Font.Gotham,
-                Text = "-",
-                TextColor3 = THEME.TextMuted,
-                TextSize = 11,
-                Parent = row,
-            })
-
-            local wMaxInput = create("TextBox", {
-                Size = UDim2.new(0, 40, 0, 18),
-                Position = UDim2.fromOffset(268, 4),
-                BackgroundColor3 = THEME.BgInput,
-                Font = Enum.Font.GothamSemibold,
-                Text = tostring(r.WeightMax or 9999),
-                TextColor3 = THEME.TextPrimary,
-                TextSize = 10,
-                ClearTextOnFocus = false,
-                Parent = row,
-            })
-            addCorner(wMaxInput, 4)
-            addStroke(wMaxInput, THEME.Border, 1)
-
-            create("TextLabel", {
-                Size = UDim2.new(0, 26, 0, 16),
-                Position = UDim2.fromOffset(316, 6),
-                BackgroundTransparency = 1,
-                Font = Enum.Font.Gotham,
-                Text = "Age",
-                TextColor3 = THEME.TextMuted,
-                TextSize = 10,
-                Parent = row,
-            })
-            local aMinInput = create("TextBox", {
-                Size = UDim2.new(0, 35, 0, 18),
-                Position = UDim2.fromOffset(344, 4),
-                BackgroundColor3 = THEME.BgInput,
-                Font = Enum.Font.GothamSemibold,
-                Text = tostring(r.AgeMin or 1),
-                TextColor3 = THEME.TextPrimary,
-                TextSize = 10,
-                ClearTextOnFocus = false,
-                Parent = row,
-            })
-            addCorner(aMinInput, 4)
-            addStroke(aMinInput, THEME.Border, 1)
-
-            local aMaxInput = create("TextBox", {
-                Size = UDim2.new(0, 35, 0, 18),
-                Position = UDim2.fromOffset(391, 4),
-                BackgroundColor3 = THEME.BgInput,
-                Font = Enum.Font.GothamSemibold,
-                Text = tostring(r.AgeMax or 999),
-                TextColor3 = THEME.TextPrimary,
-                TextSize = 10,
-                ClearTextOnFocus = false,
-                Parent = row,
-            })
-            addCorner(aMaxInput, 4)
-            addStroke(aMaxInput, THEME.Border, 1)
-
-            local priceInput = create("TextBox", {
-                Size = UDim2.new(0, 45, 0, 18),
-                Position = UDim2.fromOffset(474, 4),
-                BackgroundColor3 = THEME.BgInput,
-                Font = Enum.Font.GothamSemibold,
-                Text = tostring(r.Price or 10),
-                TextColor3 = THEME.TextPrimary,
-                TextSize = 10,
-                ClearTextOnFocus = false,
-                Parent = row,
-            })
-            addCorner(priceInput, 4)
-            addStroke(priceInput, THEME.Border, 1)
-
-            local saveRowBtn = create("TextButton", {
-                Size = UDim2.new(0, 50, 0, 18),
-                Position = UDim2.fromOffset(526, 4),
-                BackgroundColor3 = THEME.Accent,
                 Font = Enum.Font.GothamBold,
-                Text = "Simpan",
-                TextSize = 9,
-                TextColor3 = THEME.TextDark,
+                Text = desc,
+                TextSize = 10,
+                TextColor3 = r.Enabled and THEME.TextPrimary or THEME.TextMuted,
+                TextXAlignment = Enum.TextXAlignment.Left,
+                TextTruncate = Enum.TextTruncate.AtEnd,
                 Parent = row,
             })
-            addCorner(saveRowBtn, 4)
 
             local delBtn = create("TextButton", {
-                Size = UDim2.fromOffset(30, 22),
-                Position = UDim2.new(1, -30, 0, 5),
+                Size = UDim2.fromOffset(22, 22),
+                Position = UDim2.new(1, -27, 0, 5),
                 BackgroundColor3 = THEME.Red,
-                Font = Enum.Font.GothamBold,
-                Text = "Hapus",
-                TextSize = 9,
+                Font = Enum.Font.GothamBlack,
+                Text = "−",
+                TextSize = 13,
                 TextColor3 = Color3.new(1, 1, 1),
                 Parent = row,
             })
             addCorner(delBtn, 5)
-
-            saveRowBtn.MouseButton1Click:Connect(function()
-                local wMin = math.max(0, parseNum(wMinInput.Text, 0))
-                local wMax = math.max(wMin, parseNum(wMaxInput.Text, 9999))
-                local aMin = math.max(1, math.floor(parseNum(aMinInput.Text, 1)))
-                local aMax = math.max(aMin, math.floor(parseNum(aMaxInput.Text, 999)))
-                local price = math.max(1, math.floor(parseNum(priceInput.Text, 10)))
-
-                State.Config.SellRules[idx] = {
-                    Enabled = r.Enabled,
-                    Category = r.Category or "Pet",
-                    ItemName = r.ItemName or "?",
-                    WeightMin = wMin,
-                    WeightMax = wMax,
-                    AgeMin = aMin,
-                    AgeMax = aMax,
-                    Price = price,
-                }
-                saveConfig()
-                renderSellRules()
-                setStatus("Diupdate: " .. (r.ItemName or "?") .. " | KG: " .. wMin .. "-" .. wMax .. " | Age: " .. aMin .. "-" .. aMax .. " | Harga: " .. formatComma(price))
-            end)
 
             toggleBtn.MouseButton1Click:Connect(function()
                 r.Enabled = not r.Enabled
@@ -2563,7 +2358,6 @@ local function buildAutoSellTab()
             end)
             delBtn.MouseButton1Click:Connect(function()
                 table.remove(State.Config.SellRules, idx)
-                if editingSellIdx == idx then editingSellIdx = nil end
                 saveConfig()
                 renderSellRules()
             end)
@@ -2582,7 +2376,7 @@ local function buildAutoSellTab()
         local aMax = math.max(aMin, math.floor(parseNum(aMaxBox.Text, 999)))
         local price = math.max(1, math.floor(parseNum(priceBox.Text, 10)))
 
-        local ruleData = {
+        table.insert(State.Config.SellRules, {
             Enabled = true,
             Category = draftCategory,
             ItemName = itemName,
@@ -2591,20 +2385,10 @@ local function buildAutoSellTab()
             AgeMin = aMin,
             AgeMax = aMax,
             Price = price,
-        }
-
-        if editingSellIdx then
-            State.Config.SellRules[editingSellIdx] = ruleData
-            editingSellIdx = nil
-            saveRuleBtn.Text = "+ Save & Tambah ke List Jualan"
-            saveRuleBtn.BackgroundColor3 = THEME.Accent
-            setStatus("Aturan jualan diupdate: " .. itemName)
-        else
-            table.insert(State.Config.SellRules, ruleData)
-            setStatus("Rule jualan disimpan: " .. itemName .. " @ " .. formatComma(price))
-        end
+        })
         saveConfig()
         renderSellRules()
+        setStatus("Rule jualan disimpan: " .. itemName .. " @ " .. formatComma(price))
     end)
 
     OnRulesChangedCallback = renderSellRules
@@ -2631,7 +2415,7 @@ local function buildAutoBuyTab()
         Position = UDim2.fromOffset(8, 6),
         BackgroundColor3 = State.Config.AutoBuy and THEME.Accent or THEME.BgInput,
         Font = Enum.Font.GothamBold,
-        Text = State.Config.AutoBuy and "OK Auto Buy: ON" or "X Auto Buy: OFF",
+        Text = State.Config.AutoBuy and "✓ Auto Buy: ON" or "✗ Auto Buy: OFF",
         TextSize = 10,
         TextColor3 = State.Config.AutoBuy and THEME.TextDark or THEME.TextSecondary,
         Parent = formCard,
@@ -2642,7 +2426,7 @@ local function buildAutoBuyTab()
         saveConfig()
         autoBuyToggle.BackgroundColor3 = State.Config.AutoBuy and THEME.Accent or THEME.BgInput
         autoBuyToggle.TextColor3 = State.Config.AutoBuy and THEME.TextDark or THEME.TextSecondary
-        autoBuyToggle.Text = State.Config.AutoBuy and "OK Auto Buy: ON" or "X Auto Buy: OFF"
+        autoBuyToggle.Text = State.Config.AutoBuy and "✓ Auto Buy: ON" or "✗ Auto Buy: OFF"
     end)
 
     local tpBuyToggle = create("TextButton", {
@@ -2650,7 +2434,7 @@ local function buildAutoBuyTab()
         Position = UDim2.fromOffset(132, 6),
         BackgroundColor3 = State.Config.TeleportOnBuy and THEME.Accent or THEME.BgInput,
         Font = Enum.Font.GothamBold,
-        Text = State.Config.TeleportOnBuy and "OK TP Buy" or "X TP Buy",
+        Text = State.Config.TeleportOnBuy and "✓ TP Buy" or "✗ TP Buy",
         TextSize = 10,
         TextColor3 = State.Config.TeleportOnBuy and THEME.TextDark or THEME.TextSecondary,
         Parent = formCard,
@@ -2661,19 +2445,18 @@ local function buildAutoBuyTab()
         saveConfig()
         tpBuyToggle.BackgroundColor3 = State.Config.TeleportOnBuy and THEME.Accent or THEME.BgInput
         tpBuyToggle.TextColor3 = State.Config.TeleportOnBuy and THEME.TextDark or THEME.TextSecondary
-        tpBuyToggle.Text = State.Config.TeleportOnBuy and "OK TP Buy" or "X TP Buy"
+        tpBuyToggle.Text = State.Config.TeleportOnBuy and "✓ TP Buy" or "✗ TP Buy"
     end)
 
     local buyCategory = "Pet"
     local buyTargetName = "ALL"
-    local editingBuyIdx = nil -- index aturan beli yang sedang diedit, nil = tambah baru
 
     local pickBuyBtn = create("TextButton", {
         Size = UDim2.new(1, -238, 0, 24),
         Position = UDim2.fromOffset(230, 6),
         BackgroundColor3 = THEME.BgInput,
         Font = Enum.Font.GothamBold,
-        Text = "Target: ALL (Pilih Item...) v",
+        Text = "Target: ALL (Pilih Item...) ▼",
         TextSize = 10,
         TextColor3 = THEME.TextPrimary,
         TextTruncate = Enum.TextTruncate.AtEnd,
@@ -2716,7 +2499,7 @@ local function buildAutoBuyTab()
         openItemPickerModal("Any", function(chosenName, chosenCat)
             buyTargetName = chosenName
             buyCategory = chosenCat
-            pickBuyBtn.Text = string.format("[%s] %s v", chosenCat == "Pet" and "PET" or (chosenCat == "Holdable" and "FRUIT" or "ALL"), chosenName)
+            pickBuyBtn.Text = string.format("[%s] %s ▼", chosenCat == "Pet" and "PET" or (chosenCat == "Holdable" and "FRUIT" or "ALL"), chosenName)
         end)
     end)
 
@@ -2755,7 +2538,7 @@ local function buildAutoBuyTab()
 
         for idx, r in ipairs(rules) do
             local row = create("Frame", {
-                Size = UDim2.new(1, -6, 0, 62),
+                Size = UDim2.new(1, -6, 0, 32),
                 BackgroundColor3 = THEME.BgCard,
                 LayoutOrder = idx,
                 Parent = buyScroll,
@@ -2776,189 +2559,33 @@ local function buildAutoBuyTab()
             addCorner(toggleBtn, 5)
 
             local typeTag = (r.Category == "Pet") and "PET" or ((r.Category == "Holdable") and "FRUIT" or "ANY")
+            local desc = string.format("[%s] %s | %g-%g KG | Age %g-%g | Max %s T",
+                typeTag, tostring(r.ItemName), r.WeightMin or 0, r.WeightMax or 9999, r.AgeMin or 1, r.AgeMax or 999, formatComma(r.MaxPrice or 1))
 
             create("TextLabel", {
-                Size = UDim2.new(0, 150, 0, 20),
-                Position = UDim2.fromOffset(34, 4),
+                Size = UDim2.new(1, -66, 1, 0),
+                Position = UDim2.fromOffset(34, 0),
                 BackgroundTransparency = 1,
                 Font = Enum.Font.GothamBold,
-                Text = string.format("[%s] %s", typeTag, tostring(r.ItemName)),
+                Text = desc,
+                TextSize = 10,
                 TextColor3 = r.Enabled and THEME.TextPrimary or THEME.TextMuted,
-                TextSize = 11,
                 TextXAlignment = Enum.TextXAlignment.Left,
+                TextTruncate = Enum.TextTruncate.AtEnd,
                 Parent = row,
             })
-
-            create("TextLabel", {
-                Size = UDim2.new(0, 22, 0, 16),
-                Position = UDim2.fromOffset(192, 6),
-                BackgroundTransparency = 1,
-                Font = Enum.Font.Gotham,
-                Text = "KG",
-                TextColor3 = THEME.TextMuted,
-                TextSize = 10,
-                Parent = row,
-            })
-
-            local bwMinInput = create("TextBox", {
-                Size = UDim2.new(0, 40, 0, 18),
-                Position = UDim2.fromOffset(216, 4),
-                BackgroundColor3 = THEME.BgInput,
-                Font = Enum.Font.GothamSemibold,
-                Text = tostring(r.WeightMin or 0),
-                TextColor3 = THEME.TextPrimary,
-                TextSize = 10,
-                ClearTextOnFocus = false,
-                Parent = row,
-            })
-            addCorner(bwMinInput, 4)
-            addStroke(bwMinInput, THEME.Border, 1)
-
-            create("TextLabel", {
-                Size = UDim2.new(0, 8, 0, 16),
-                Position = UDim2.fromOffset(258, 6),
-                BackgroundTransparency = 1,
-                Font = Enum.Font.Gotham,
-                Text = "-",
-                TextColor3 = THEME.TextMuted,
-                TextSize = 11,
-                Parent = row,
-            })
-
-            local bwMaxInput = create("TextBox", {
-                Size = UDim2.new(0, 40, 0, 18),
-                Position = UDim2.fromOffset(268, 4),
-                BackgroundColor3 = THEME.BgInput,
-                Font = Enum.Font.GothamSemibold,
-                Text = tostring(r.WeightMax or 9999),
-                TextColor3 = THEME.TextPrimary,
-                TextSize = 10,
-                ClearTextOnFocus = false,
-                Parent = row,
-            })
-            addCorner(bwMaxInput, 4)
-            addStroke(bwMaxInput, THEME.Border, 1)
-
-            create("TextLabel", {
-                Size = UDim2.new(0, 26, 0, 16),
-                Position = UDim2.fromOffset(316, 6),
-                BackgroundTransparency = 1,
-                Font = Enum.Font.Gotham,
-                Text = "Age",
-                TextColor3 = THEME.TextMuted,
-                TextSize = 10,
-                Parent = row,
-            })
-
-            local baMinInput = create("TextBox", {
-                Size = UDim2.new(0, 35, 0, 18),
-                Position = UDim2.fromOffset(344, 4),
-                BackgroundColor3 = THEME.BgInput,
-                Font = Enum.Font.GothamSemibold,
-                Text = tostring(r.AgeMin or 1),
-                TextColor3 = THEME.TextPrimary,
-                TextSize = 10,
-                ClearTextOnFocus = false,
-                Parent = row,
-            })
-            addCorner(baMinInput, 4)
-            addStroke(baMinInput, THEME.Border, 1)
-
-            create("TextLabel", {
-                Size = UDim2.new(0, 8, 0, 16),
-                Position = UDim2.fromOffset(381, 6),
-                BackgroundTransparency = 1,
-                Font = Enum.Font.Gotham,
-                Text = "-",
-                TextColor3 = THEME.TextMuted,
-                TextSize = 11,
-                Parent = row,
-            })
-
-            local baMaxInput = create("TextBox", {
-                Size = UDim2.new(0, 35, 0, 18),
-                Position = UDim2.fromOffset(391, 4),
-                BackgroundColor3 = THEME.BgInput,
-                Font = Enum.Font.GothamSemibold,
-                Text = tostring(r.AgeMax or 999),
-                TextColor3 = THEME.TextPrimary,
-                TextSize = 10,
-                ClearTextOnFocus = false,
-                Parent = row,
-            })
-            addCorner(baMaxInput, 4)
-            addStroke(baMaxInput, THEME.Border, 1)
-
-            create("TextLabel", {
-                Size = UDim2.new(0, 38, 0, 16),
-                Position = UDim2.fromOffset(434, 6),
-                BackgroundTransparency = 1,
-                Font = Enum.Font.Gotham,
-                Text = "Max Harga",
-                TextColor3 = THEME.TextMuted,
-                TextSize = 10,
-                Parent = row,
-            })
-
-            local maxPriceInput = create("TextBox", {
-                Size = UDim2.new(0, 45, 0, 18),
-                Position = UDim2.fromOffset(474, 4),
-                BackgroundColor3 = THEME.BgInput,
-                Font = Enum.Font.GothamSemibold,
-                Text = tostring(r.MaxPrice or 1),
-                TextColor3 = THEME.TextPrimary,
-                TextSize = 10,
-                ClearTextOnFocus = false,
-                Parent = row,
-            })
-            addCorner(maxPriceInput, 4)
-            addStroke(maxPriceInput, THEME.Border, 1)
-
-            local saveRowBtn = create("TextButton", {
-                Size = UDim2.new(0, 50, 0, 18),
-                Position = UDim2.fromOffset(526, 4),
-                BackgroundColor3 = THEME.Accent,
-                Font = Enum.Font.GothamBold,
-                Text = "Simpan",
-                TextSize = 9,
-                TextColor3 = THEME.TextDark,
-                Parent = row,
-            })
-            addCorner(saveRowBtn, 4)
 
             local delBtn = create("TextButton", {
-                Size = UDim2.fromOffset(30, 22),
-                Position = UDim2.new(1, -30, 0, 5),
+                Size = UDim2.fromOffset(22, 22),
+                Position = UDim2.new(1, -27, 0, 5),
                 BackgroundColor3 = THEME.Red,
-                Font = Enum.Font.GothamBold,
-                Text = "Hapus",
-                TextSize = 9,
+                Font = Enum.Font.GothamBlack,
+                Text = "−",
+                TextSize = 13,
                 TextColor3 = Color3.new(1, 1, 1),
                 Parent = row,
             })
             addCorner(delBtn, 5)
-
-            saveRowBtn.MouseButton1Click:Connect(function()
-                local wMin = math.max(0, parseNum(bwMinInput.Text, 0))
-                local wMax = math.max(wMin, parseNum(bwMaxInput.Text, 9999))
-                local aMin = math.max(1, math.floor(parseNum(baMinInput.Text, 1)))
-                local aMax = math.max(aMin, math.floor(parseNum(baMaxInput.Text, 999)))
-                local maxP = math.max(1, math.floor(parseNum(maxPriceInput.Text, 50)))
-
-                State.Config.BuyRules[idx] = {
-                    Enabled = r.Enabled,
-                    Category = r.Category or "Pet",
-                    ItemName = r.ItemName or "ALL",
-                    WeightMin = wMin,
-                    WeightMax = wMax,
-                    AgeMin = aMin,
-                    AgeMax = aMax,
-                    MaxPrice = maxP,
-                }
-                saveConfig()
-                renderBuyRules()
-                setStatus("Diupdate: " .. (r.ItemName or "?") .. " | KG: " .. wMin .. "-" .. wMax .. " | Age: " .. aMin .. "-" .. aMax .. " | Max Harga: " .. formatComma(maxP))
-            end)
 
             toggleBtn.MouseButton1Click:Connect(function()
                 r.Enabled = not r.Enabled
@@ -2967,7 +2594,6 @@ local function buildAutoBuyTab()
             end)
             delBtn.MouseButton1Click:Connect(function()
                 table.remove(State.Config.BuyRules, idx)
-                if editingBuyIdx == idx then editingBuyIdx = nil end
                 saveConfig()
                 renderBuyRules()
             end)
@@ -2981,7 +2607,7 @@ local function buildAutoBuyTab()
         local aMax = math.max(aMin, math.floor(parseNum(baMaxBox.Text, 999)))
         local maxP = math.max(1, math.floor(parseNum(maxPriceBox.Text, 50)))
 
-        local ruleData = {
+        table.insert(State.Config.BuyRules, {
             Enabled = true,
             Category = buyCategory,
             ItemName = buyTargetName ~= "" and buyTargetName or "ALL",
@@ -2990,20 +2616,10 @@ local function buildAutoBuyTab()
             AgeMin = aMin,
             AgeMax = aMax,
             MaxPrice = maxP,
-        }
-
-        if editingBuyIdx then
-            State.Config.BuyRules[editingBuyIdx] = ruleData
-            editingBuyIdx = nil
-            addBuyBtn.Text = "+ Tambah Target Auto Buy"
-            addBuyBtn.BackgroundColor3 = THEME.Accent
-            setStatus("Target beli diupdate: " .. tostring(buyTargetName))
-        else
-            table.insert(State.Config.BuyRules, ruleData)
-            setStatus("Target Auto Buy disimpan: " .. tostring(buyTargetName) .. " <= " .. formatComma(maxP))
-        end
+        })
         saveConfig()
         renderBuyRules()
+        setStatus("Target Auto Buy disimpan: " .. tostring(buyTargetName) .. " <= " .. formatComma(maxP))
     end)
 
     renderBuyRules()
@@ -3055,7 +2671,7 @@ local function buildBoothHopTab()
             Position = UDim2.new(xScale, xOff, 0, y),
             BackgroundColor3 = State.Config[cfgKey] and THEME.Accent or THEME.BgInput,
             Font = Enum.Font.GothamBold,
-            Text = (State.Config[cfgKey] and "OK " or "X ") .. label,
+            Text = (State.Config[cfgKey] and "✓ " or "✗ ") .. label,
             TextSize = 10,
             TextColor3 = State.Config[cfgKey] and THEME.TextDark or THEME.TextSecondary,
             Parent = parent,
@@ -3066,7 +2682,7 @@ local function buildBoothHopTab()
             saveConfig()
             btn.BackgroundColor3 = State.Config[cfgKey] and THEME.Accent or THEME.BgInput
             btn.TextColor3 = State.Config[cfgKey] and THEME.TextDark or THEME.TextSecondary
-            btn.Text = (State.Config[cfgKey] and "OK " or "X ") .. label
+            btn.Text = (State.Config[cfgKey] and "✓ " or "✗ ") .. label
         end)
         return btn
     end
@@ -3103,7 +2719,7 @@ local function buildBoothHopTab()
     addCorner(claimNowBtn, 6)
     addStroke(claimNowBtn, THEME.AccentDim, 1)
     claimNowBtn.MouseButton1Click:Connect(function()
-        spawn(function()
+        task.spawn(function()
             local prev = State.Running
             State.Running = true
             ensureBoothStep()
@@ -3162,7 +2778,7 @@ local function buildBoothHopTab()
         Position = UDim2.fromOffset(170, 76),
         BackgroundColor3 = Color3.fromRGB(28, 44, 64),
         Font = Enum.Font.GothamBold,
-        Text = "[*] Hop Server Now",
+        Text = "🌐 Hop Server Now",
         TextSize = 10,
         TextColor3 = THEME.Blue,
         Parent = hopCard,
@@ -3170,7 +2786,7 @@ local function buildBoothHopTab()
     addCorner(hopNowBtn, 6)
     addStroke(hopNowBtn, THEME.Blue, 1)
     hopNowBtn.MouseButton1Click:Connect(function()
-        spawn(performServerHop)
+        task.spawn(performServerHop)
     end)
 
     local resetTimerBtn = create("TextButton", {
@@ -3283,7 +2899,7 @@ local function buildInventoryTab()
                 it.Type == "Pet" and (" | Age " .. tostring(it.Age)) or ""
             )
             if q == "" or string.find(string.lower(label), q, 1, true) then
-                shown = shown + 1
+                shown += 1
                 if shown > 150 then break end
                 local row = create("Frame", {
                     Size = UDim2.new(1, -6, 0, 28),
@@ -3299,7 +2915,7 @@ local function buildInventoryTab()
                     Position = UDim2.fromOffset(8, 0),
                     BackgroundTransparency = 1,
                     Font = Enum.Font.GothamBold,
-                    Text = (it.IsFavorite and "* " or "") .. label,
+                    Text = (it.IsFavorite and "❤ " or "") .. label,
                     TextSize = 10,
                     TextColor3 = it.IsFavorite and THEME.Red or THEME.TextPrimary,
                     TextXAlignment = Enum.TextXAlignment.Left,
@@ -3783,17 +3399,3 @@ if State.Config.WasRunning and State.Config.AutoResumeAfterHop then
         startMarket()
     end)
 end
-
-
-
-
-
-
-
-
-
-
-
-
-
-
