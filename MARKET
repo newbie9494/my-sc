@@ -17,7 +17,6 @@ local function __RHubMarketClassify(trace)
     if string.find(t, "openitempickermodal", 1, true) or string.find(t, "getallinventoryitems", 1, true) then return "INVENTORY PICKER" end
     if string.find(t, "autobuy", 1, true) or string.find(t, "buildautobuytab", 1, true) then return "AUTO BUY" end
     if string.find(t, "autosell", 1, true) or string.find(t, "buildautoselltab", 1, true) then return "AUTO SELL" end
-    if string.find(t, "buildinventorytab", 1, true) then return "INVENTORY TAB" end
     if string.find(t, "booth", 1, true) then return "BOOTH SYSTEM" end
     return "CLIENT RUNTIME"
 end
@@ -648,7 +647,6 @@ end
 --// UI Early References
 local StatusLabel, StatusDot, StartBtn, StopBtn, StartStroke, StopStroke, FooterStatsLabel
 local OnLogUpdatedCallback = nil
-local OnInventoryRefreshCallback = nil
 local OnRulesChangedCallback = nil
 
 local function setStatus(msg)
@@ -1805,7 +1803,7 @@ local ContentArea = create("Frame", {
 })
 
 --// Sidebar Pages
-local SidebarTabs = { "MARKET", "INVENTORY", "LOGS", "MISC" }
+local SidebarTabs = { "MARKET", "LOGS", "MISC" }
 local SidebarButtons = {}
 local SidebarPages = {}
 
@@ -1849,9 +1847,7 @@ local function switchSidebar(tabName)
         objs.Underline.Visible = active
         SidebarPages[name].Visible = active
     end
-    if tabName == "INVENTORY" and OnInventoryRefreshCallback then
-        OnInventoryRefreshCallback()
-    elseif tabName == "LOGS" and OnLogUpdatedCallback then
+    if tabName == "LOGS" and OnLogUpdatedCallback then
         OnLogUpdatedCallback()
     end
 end
@@ -3305,156 +3301,7 @@ end
 buildBoothHopTab()
 
 --// =====================================================
---// PAGE 2: INVENTORY (Bag Viewer + Quick "+ Sell" Button)
---// =====================================================
-local function buildInventoryTab()
-    local invPage = SidebarPages["INVENTORY"]
-    local top = create("Frame", {
-        Size = UDim2.new(1, -16, 0, 32),
-        Position = UDim2.fromOffset(8, 8),
-        BackgroundTransparency = 1,
-        Parent = invPage,
-    })
-
-    local invSearch = create("TextBox", {
-        Size = UDim2.new(1, -150, 0, 26),
-        BackgroundColor3 = THEME.BgInput,
-        Font = Enum.Font.Gotham,
-        PlaceholderText = "Cari pet / buah di tas...",
-        PlaceholderColor3 = THEME.TextSecondary,
-        Text = "",
-        TextSize = 11,
-        TextColor3 = THEME.TextPrimary,
-        ClearTextOnFocus = false,
-        Parent = top,
-    })
-    addCorner(invSearch, 6)
-    addStroke(invSearch, THEME.Border, 1)
-
-    local quickPriceBox = create("TextBox", {
-        Size = UDim2.fromOffset(64, 26),
-        Position = UDim2.new(1, -144, 0, 0),
-        BackgroundColor3 = THEME.BgInput,
-        Font = Enum.Font.GothamBold,
-        PlaceholderText = "Price",
-        Text = "50",
-        TextSize = 10,
-        TextColor3 = THEME.Accent,
-        ClearTextOnFocus = false,
-        Parent = top,
-    })
-    addCorner(quickPriceBox, 6)
-    addStroke(quickPriceBox, THEME.Border, 1)
-
-    local invRefresh = create("TextButton", {
-        Size = UDim2.fromOffset(74, 26),
-        Position = UDim2.new(1, -74, 0, 0),
-        BackgroundColor3 = THEME.BgCard,
-        Font = Enum.Font.GothamBold,
-        Text = "Refresh",
-        TextSize = 11,
-        TextColor3 = THEME.Accent,
-        Parent = top,
-    })
-    addCorner(invRefresh, 6)
-    addStroke(invRefresh, THEME.Border, 1)
-
-    local invScroll = create("ScrollingFrame", {
-        Size = UDim2.new(1, -16, 1, -46),
-        Position = UDim2.fromOffset(8, 42),
-        BackgroundTransparency = 1,
-        BorderSizePixel = 0,
-        ScrollBarThickness = 4,
-        ScrollBarImageColor3 = THEME.Accent,
-        AutomaticCanvasSize = Enum.AutomaticSize.Y,
-        CanvasSize = UDim2.fromScale(0, 0),
-        Parent = invPage,
-    })
-    create("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder, Parent = invScroll })
-
-    local function renderInv()
-        for _, c in ipairs(invScroll:GetChildren()) do
-            if c:IsA("Frame") or c:IsA("TextLabel") then c:Destroy() end
-        end
-        local q = string.lower(invSearch.Text or "")
-        local items = getAllInventoryItems(true)
-        local shown = 0
-        for idx, it in ipairs(items) do
-            local label = string.format("[%s] %s | %.2f KG%s",
-                it.Type == "Pet" and "PET" or "FRUIT",
-                it.DisplayName,
-                it.Weight,
-                it.Type == "Pet" and (" | Age " .. tostring(it.Age)) or ""
-            )
-            if q == "" or string.find(string.lower(label), q, 1, true) then
-                shown = shown + 1
-                if shown > 150 then break end
-                local row = create("Frame", {
-                    Size = UDim2.new(1, -6, 0, 28),
-                    BackgroundColor3 = THEME.BgCard,
-                    LayoutOrder = idx,
-                    Parent = invScroll,
-                })
-                addCorner(row, 6)
-                addStroke(row, it.IsFavorite and THEME.AccentDim or THEME.Border, 1)
-
-                create("TextLabel", {
-                    Size = UDim2.new(1, -110, 1, 0),
-                    Position = UDim2.fromOffset(8, 0),
-                    BackgroundTransparency = 1,
-                    Font = Enum.Font.GothamBold,
-                    Text = (it.IsFavorite and "* " or "") .. label,
-                    TextSize = 10,
-                    TextColor3 = it.IsFavorite and THEME.Red or THEME.TextPrimary,
-                    TextXAlignment = Enum.TextXAlignment.Left,
-                    TextTruncate = Enum.TextTruncate.AtEnd,
-                    Parent = row,
-                })
-
-                local statusTag = it.IsListed and "LISTED" or (it.IsFavorite and "FAV (SKIP)" or "+ Rule")
-                local addBtn = create("TextButton", {
-                    Size = UDim2.fromOffset(70, 20),
-                    Position = UDim2.new(1, -75, 0, 4),
-                    BackgroundColor3 = it.IsFavorite and THEME.BgInput or THEME.Accent,
-                    Font = Enum.Font.GothamBold,
-                    Text = statusTag,
-                    TextSize = 9,
-                    TextColor3 = it.IsFavorite and THEME.TextMuted or THEME.TextDark,
-                    Parent = row,
-                })
-                addCorner(addBtn, 5)
-                addBtn.MouseButton1Click:Connect(function()
-                    if it.IsFavorite then
-                        setStatus("Item favorit otomatis dikecualikan dari jualan!")
-                        return
-                    end
-                    local p = math.max(1, math.floor(parseNum(quickPriceBox.Text, 50)))
-                    table.insert(State.Config.SellRules, {
-                        Enabled = true,
-                        Category = it.Type,
-                        ItemName = it.RawName,
-                        WeightMin = 0,
-                        WeightMax = 9999,
-                        AgeMin = 1,
-                        AgeMax = 999,
-                        Price = p,
-                    })
-                    saveConfig()
-                    if OnRulesChangedCallback then OnRulesChangedCallback() end
-                    setStatus("Ditambah ke Sell List: " .. it.RawName .. " @ " .. formatComma(p))
-                end)
-            end
-        end
-    end
-
-    invRefresh.MouseButton1Click:Connect(renderInv)
-    invSearch:GetPropertyChangedSignal("Text"):Connect(renderInv)
-    OnInventoryRefreshCallback = renderInv
-end
-buildInventoryTab()
-
---// =====================================================
---// PAGE 3: LOGS (Session Summary & Real-Time Feed)
+--// PAGE 2: LOGS (Session Summary & Real-Time Feed)
 --// =====================================================
 local function buildLogsTab()
     local logPage = SidebarPages["LOGS"]
@@ -3547,7 +3394,7 @@ end
 buildLogsTab()
 
 --// =====================================================
---// PAGE 4: MISC (Anti-AFK, Rejoin, Discord Webhook, Unload)
+--// PAGE 3: MISC (Anti-AFK, Rejoin, Discord Webhook, Unload)
 --// =====================================================
 local function buildMiscTab()
     local miscPage = SidebarPages["MISC"]
