@@ -2060,7 +2060,7 @@ local function openItemPickerModal(categoryFilter, onPicked)
             Position = UDim2.fromOffset(12, 140),
             BackgroundTransparency = 1,
             Font = Enum.Font.Gotham,
-            Text = "Tidak ada item tersedia dari data game.\nKetik nama pet/buah di kotak di atas,\nkemudian klik tombol ""Gunakan Custom"".",
+            Text = "Tidak ada item tersedia dari data game.\nKetik nama pet/buah di kotak di atas,\nkemudian klik tombol \"Gunakan Custom\".",
             TextColor3 = THEME.TextMuted,
             TextSize = 11,
             TextXAlignment = Enum.TextXAlignment.Center,
