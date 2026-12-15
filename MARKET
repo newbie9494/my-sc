@@ -970,7 +970,7 @@ local function getAllInventoryItems(includeFavorited)
 end
 
 local function itemMatchesRule(item, rule)
-    if not rule or not rule.Enabled then return false end
+    if not rule then return false end
     local rCat = rule.Category or "Any"
     if rCat ~= "Any" and item.Type ~= rCat then
         return false
@@ -1232,7 +1232,7 @@ local function autoSellStep()
     local rules = State.Config.SellRules or {}
     local hasEnabledRule = false
     for _, r in ipairs(rules) do
-        if r.Enabled and (tonumber(r.Price) or 0) >= 1 then
+        if (tonumber(r.Price) or 0) >= 1 then
             hasEnabledRule = true
             break
         end
@@ -2513,7 +2513,7 @@ local function buildAutoSellTab()
                 BackgroundTransparency = 1,
                 Font = Enum.Font.Gotham,
                 TextWrapped = true,
-                Text = "Belum ada list jualan tersimpan.\nPilih Pet/Buah di atas -> atur Berat, Usia, & Harga -> klik '+ Save & Tambah'.",
+                Text = "Belum ada list jualan tersimpan.\nPilih Pet/Buah di atas lalu gunakan tombol '+ Save & Tambah' untuk memasukkan aturan.",
                 TextSize = 11,
                 TextColor3 = THEME.TextSecondary,
                 Parent = listScroll,
@@ -2522,162 +2522,34 @@ local function buildAutoSellTab()
         end
 
         for idx, r in ipairs(rules) do
+            -- Every rule is active by default; the global START/ON switch controls execution.
+            r.Enabled = true
             local row = create("Frame", {
-                Size = UDim2.new(1, -6, 0, 62),
+                Size = UDim2.new(1, -6, 0, 64),
                 BackgroundColor3 = THEME.BgCard,
                 LayoutOrder = idx,
                 Parent = listScroll,
             })
             addCorner(row, 6)
-            addStroke(row, r.Enabled and THEME.AccentDim or THEME.Border, 1)
+            addStroke(row, THEME.AccentDim, 1)
 
-            local toggleBtn = create("TextButton", {
-                Size = UDim2.fromOffset(24, 22),
-                Position = UDim2.fromOffset(5, 5),
-                BackgroundColor3 = r.Enabled and THEME.Green or THEME.BgInput,
-                Font = Enum.Font.GothamBlack,
-                Text = r.Enabled and "ON" or "OFF",
-                TextSize = 8,
-                TextColor3 = r.Enabled and THEME.TextDark or THEME.TextMuted,
-                Parent = row,
-            })
-            addCorner(toggleBtn, 5)
-
-            local typeTag = (r.Category == "Pet") and "PET" or "FRUIT"
+            -- Pet/fruit name occupies its own top line to prevent collisions.
             create("TextLabel", {
-                Size = UDim2.new(0, 150, 0, 20),
-                Position = UDim2.fromOffset(34, 5),
+                Size = UDim2.new(1, -54, 0, 20),
+                Position = UDim2.fromOffset(8, 4),
                 BackgroundTransparency = 1,
                 Font = Enum.Font.GothamBold,
                 Text = tostring(r.ItemName or "?"),
                 TextColor3 = THEME.TextPrimary,
-                TextSize = 10,
+                TextSize = 11,
                 TextXAlignment = Enum.TextXAlignment.Left,
                 TextTruncate = Enum.TextTruncate.AtEnd,
                 Parent = row,
             })
-            -- Compact column labels are shown above each min/max input.
-            create("TextLabel", {
-                Size = UDim2.new(0, 22, 0, 16),
-                Position = UDim2.fromOffset(192, 6),
-                BackgroundTransparency = 1,
-                Font = Enum.Font.Gotham,
-                Text = "KG",
-                TextColor3 = THEME.TextMuted,
-                TextSize = 10,
-                Parent = row,
-            })
-
-            create("TextLabel", {Size=UDim2.fromOffset(40, 10), Position=UDim2.fromOffset(216, -7), BackgroundTransparency=1, Font=Enum.Font.Gotham, Text="Min", TextColor3=THEME.TextMuted, TextSize=8, Parent=row})
-            create("TextLabel", {Size=UDim2.fromOffset(40, 10), Position=UDim2.fromOffset(268, -7), BackgroundTransparency=1, Font=Enum.Font.Gotham, Text="Max", TextColor3=THEME.TextMuted, TextSize=8, Parent=row})
-            local wMinInput = create("TextBox", {
-                Size = UDim2.new(0, 40, 0, 18),
-                Position = UDim2.fromOffset(216, 12),
-                BackgroundColor3 = THEME.BgInput,
-                Font = Enum.Font.GothamSemibold,
-                Text = tostring(r.WeightMin or 0),
-                TextColor3 = THEME.TextPrimary,
-                TextSize = 10,
-                ClearTextOnFocus = false,
-                Parent = row,
-            })
-            addCorner(wMinInput, 4)
-            addStroke(wMinInput, THEME.Border, 1)
-
-            create("TextLabel", {
-                Size = UDim2.new(0, 8, 0, 16),
-                Position = UDim2.fromOffset(258, 6),
-                BackgroundTransparency = 1,
-                Font = Enum.Font.Gotham,
-                Text = "-",
-                TextColor3 = THEME.TextMuted,
-                TextSize = 11,
-                Parent = row,
-            })
-
-            local wMaxInput = create("TextBox", {
-                Size = UDim2.new(0, 40, 0, 18),
-                Position = UDim2.fromOffset(268, 12),
-                BackgroundColor3 = THEME.BgInput,
-                Font = Enum.Font.GothamSemibold,
-                Text = tostring(r.WeightMax or 9999),
-                TextColor3 = THEME.TextPrimary,
-                TextSize = 10,
-                ClearTextOnFocus = false,
-                Parent = row,
-            })
-            addCorner(wMaxInput, 4)
-            addStroke(wMaxInput, THEME.Border, 1)
-
-            create("TextLabel", {
-                Size = UDim2.new(0, 26, 0, 16),
-                Position = UDim2.fromOffset(316, 6),
-                BackgroundTransparency = 1,
-                Font = Enum.Font.Gotham,
-                Text = "Age",
-                TextColor3 = THEME.TextMuted,
-                TextSize = 10,
-                Parent = row,
-            })
-            create("TextLabel", {Size=UDim2.fromOffset(35, 10), Position=UDim2.fromOffset(344, -7), BackgroundTransparency=1, Font=Enum.Font.Gotham, Text="Min", TextColor3=THEME.TextMuted, TextSize=8, Parent=row})
-            create("TextLabel", {Size=UDim2.fromOffset(35, 10), Position=UDim2.fromOffset(391, -7), BackgroundTransparency=1, Font=Enum.Font.Gotham, Text="Max", TextColor3=THEME.TextMuted, TextSize=8, Parent=row})
-            local aMinInput = create("TextBox", {
-                Size = UDim2.new(0, 35, 0, 18),
-                Position = UDim2.fromOffset(344, 12),
-                BackgroundColor3 = THEME.BgInput,
-                Font = Enum.Font.GothamSemibold,
-                Text = tostring(r.AgeMin or 1),
-                TextColor3 = THEME.TextPrimary,
-                TextSize = 10,
-                ClearTextOnFocus = false,
-                Parent = row,
-            })
-            addCorner(aMinInput, 4)
-            addStroke(aMinInput, THEME.Border, 1)
-
-            local aMaxInput = create("TextBox", {
-                Size = UDim2.new(0, 35, 0, 18),
-                Position = UDim2.fromOffset(391, 12),
-                BackgroundColor3 = THEME.BgInput,
-                Font = Enum.Font.GothamSemibold,
-                Text = tostring(r.AgeMax or 999),
-                TextColor3 = THEME.TextPrimary,
-                TextSize = 10,
-                ClearTextOnFocus = false,
-                Parent = row,
-            })
-            addCorner(aMaxInput, 4)
-            addStroke(aMaxInput, THEME.Border, 1)
-
-            local priceInput = create("TextBox", {
-                Size = UDim2.new(0, 45, 0, 18),
-                Position = UDim2.new(1, -130, 0, 12),
-                BackgroundColor3 = THEME.BgInput,
-                Font = Enum.Font.GothamSemibold,
-                Text = tostring(r.Price or 10),
-                TextColor3 = THEME.TextPrimary,
-                TextSize = 10,
-                ClearTextOnFocus = false,
-                Parent = row,
-            })
-            addCorner(priceInput, 4)
-            addStroke(priceInput, THEME.Border, 1)
-
-            local saveRowBtn = create("TextButton", {
-                Size = UDim2.new(0, 50, 0, 18),
-                Position = UDim2.new(1, -80, 0, 12),
-                BackgroundColor3 = THEME.Accent,
-                Font = Enum.Font.GothamBold,
-                Text = "Simpan",
-                TextSize = 9,
-                TextColor3 = THEME.TextDark,
-                Parent = row,
-            })
-            addCorner(saveRowBtn, 4)
 
             local delBtn = create("TextButton", {
-                Size = UDim2.fromOffset(30, 22),
-                Position = UDim2.new(1, -35, 0, 9),
+                Size = UDim2.fromOffset(42, 20),
+                Position = UDim2.new(1, -48, 0, 4),
                 BackgroundColor3 = THEME.Red,
                 Font = Enum.Font.GothamBold,
                 Text = "Hapus",
@@ -2687,33 +2559,59 @@ local function buildAutoSellTab()
             })
             addCorner(delBtn, 5)
 
-            saveRowBtn.MouseButton1Click:Connect(function()
+            local function makeRuleInput(labelText, xScale, widthScale, value)
+                create("TextLabel", {
+                    Size = UDim2.new(widthScale, 0, 0, 10),
+                    Position = UDim2.new(xScale, 0, 0, 27),
+                    BackgroundTransparency = 1,
+                    Font = Enum.Font.Gotham,
+                    Text = labelText,
+                    TextColor3 = THEME.TextMuted,
+                    TextSize = 8,
+                    TextXAlignment = Enum.TextXAlignment.Center,
+                    Parent = row,
+                })
+                local box = create("TextBox", {
+                    Size = UDim2.new(widthScale, -4, 0, 19),
+                    Position = UDim2.new(xScale, 2, 0, 39),
+                    BackgroundColor3 = THEME.BgInput,
+                    Font = Enum.Font.GothamSemibold,
+                    Text = tostring(value),
+                    TextColor3 = THEME.TextPrimary,
+                    TextSize = 10,
+                    ClearTextOnFocus = false,
+                    Parent = row,
+                })
+                addCorner(box, 4)
+                addStroke(box, THEME.Border, 1)
+                return box
+            end
+
+            local wMinInput = makeRuleInput("KG MIN", 0.02, 0.13, r.WeightMin or 0)
+            local wMaxInput = makeRuleInput("KG MAX", 0.16, 0.13, r.WeightMax or 9999)
+            local aMinInput = makeRuleInput("AGE MIN", 0.31, 0.13, r.AgeMin or 1)
+            local aMaxInput = makeRuleInput("AGE MAX", 0.45, 0.13, r.AgeMax or 999)
+            local priceInput = makeRuleInput("TOKENS", 0.64, 0.16, r.Price or 10)
+
+            local function persistRuleInputs()
                 local wMin = math.max(0, parseNum(wMinInput.Text, 0))
                 local wMax = math.max(wMin, parseNum(wMaxInput.Text, 9999))
                 local aMin = math.max(1, math.floor(parseNum(aMinInput.Text, 1)))
                 local aMax = math.max(aMin, math.floor(parseNum(aMaxInput.Text, 999)))
                 local price = math.max(1, math.floor(parseNum(priceInput.Text, 10)))
-
-                State.Config.SellRules[idx] = {
-                    Enabled = r.Enabled,
-                    Category = r.Category or "Pet",
-                    ItemName = r.ItemName or "?",
-                    WeightMin = wMin,
-                    WeightMax = wMax,
-                    AgeMin = aMin,
-                    AgeMax = aMax,
-                    Price = price,
-                }
+                r.Enabled = true
+                r.WeightMin, r.WeightMax = wMin, wMax
+                r.AgeMin, r.AgeMax = aMin, aMax
+                r.Price = price
                 saveConfig()
-                renderSellRules()
-                setStatus("Diupdate: " .. (r.ItemName or "?") .. " | KG: " .. wMin .. "-" .. wMax .. " | Age: " .. aMin .. "-" .. aMax .. " | Harga: " .. formatComma(price))
-            end)
+                setStatus("Rule otomatis disimpan: " .. tostring(r.ItemName or "?"))
+            end
+            wMinInput.FocusLost:Connect(persistRuleInputs)
+            wMaxInput.FocusLost:Connect(persistRuleInputs)
+            aMinInput.FocusLost:Connect(persistRuleInputs)
+            aMaxInput.FocusLost:Connect(persistRuleInputs)
+            priceInput.FocusLost:Connect(persistRuleInputs)
 
-            toggleBtn.MouseButton1Click:Connect(function()
-                r.Enabled = not r.Enabled
-                saveConfig()
-                renderSellRules()
-            end)
             delBtn.MouseButton1Click:Connect(function()
                 table.remove(State.Config.SellRules, idx)
                 if editingSellIdx == idx then editingSellIdx = nil end
