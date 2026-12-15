@@ -2297,7 +2297,7 @@ local SubTabFrames = {}
 
 for i, sName in ipairs(SubTabNames) do
     local btn = create("TextButton", {
-        Size = UDim2.fromOffset(112, 28),
+        Size = UDim2.new(0, 112, 0, 30),
         BackgroundColor3 = THEME.BgCard,
         Font = Enum.Font.GothamBold,
         Text = sName,
@@ -3084,7 +3084,7 @@ local function buildBoothHopTab()
 
     -- Card 1: Auto Claim Booth & Listing Settings
     local boothCard = create("Frame", {
-        Size = UDim2.new(1, -6, 0, 118),
+        Size = UDim2.new(1, -6, 0, 154),
         BackgroundColor3 = THEME.BgCard,
         LayoutOrder = 1,
         Parent = bhScroll,
@@ -3126,11 +3126,11 @@ local function buildBoothHopTab()
         return btn
     end
 
-    makeToggleBtn(boothCard, 0, 10, 32, 0.48, -12, "Auto Claim Booth", "AutoClaimBooth")
+    makeToggleBtn(boothCard, 0, 10, 34, 1, -20, "Auto Claim Booth", "AutoClaimBooth")
 
     local claimNowBtn = create("TextButton", {
-        Size = UDim2.new(1, -314, 0, 24),
-        Position = UDim2.fromOffset(308, 76),
+        Size = UDim2.new(1, -20, 0, 28),
+        Position = UDim2.fromOffset(10, 68),
         BackgroundColor3 = THEME.BgInput,
         Font = Enum.Font.GothamBold,
         Text = "Claim Booth Now",
@@ -3150,7 +3150,7 @@ local function buildBoothHopTab()
     end)
 
     create("TextLabel", {
-        Size = UDim2.new(1, -20, 0, 26),
+        Size = UDim2.new(1, -20, 0, 38),
         Position = UDim2.fromOffset(10, 106),
         BackgroundTransparency = 1,
         Font = Enum.Font.Gotham,
@@ -3164,7 +3164,7 @@ local function buildBoothHopTab()
 
     -- Card 2: Auto Hop Server
     local hopCard = create("Frame", {
-        Size = UDim2.new(1, -6, 0, 184),
+        Size = UDim2.new(1, -6, 0, 198),
         BackgroundColor3 = THEME.BgCard,
         LayoutOrder = 2,
         Parent = bhScroll,
@@ -3184,10 +3184,10 @@ local function buildBoothHopTab()
         Parent = hopCard,
     })
 
-    makeToggleBtn(hopCard, 0, 10, 32, 0.48, -12, "Auto Hop (No Sale)", "AutoHopEnabled")
-    makeToggleBtn(hopCard, 0.5, 2, 32, 0.48, -12, "Auto ON di Server Baru", "AutoResumeAfterHop")
+    makeToggleBtn(hopCard, 0, 10, 34, 0.5, -15, "Auto Hop (No Sale)", "AutoHopEnabled")
+    makeToggleBtn(hopCard, 0.5, 5, 34, 0.5, -15, "Auto ON di Server Baru", "AutoResumeAfterHop")
 
-    local hopMinBox = makeSmallInput(hopCard, "Waktu Tanpa Penjualan (Menit)", 10, 64, 145, tostring(State.Config.HopMinutes))
+    local hopMinBox = makeSmallInput(hopCard, "Waktu Tanpa Penjualan (Menit)", 10, 70, 145, tostring(State.Config.HopMinutes))
     hopMinBox.FocusLost:Connect(function()
         local v = math.max(1, math.floor(parseNum(hopMinBox.Text, 10)))
         State.Config.HopMinutes = v
@@ -3195,7 +3195,7 @@ local function buildBoothHopTab()
         saveConfig()
     end)
 
-    local hopMinPlayersBox = makeSmallInput(hopCard, "Minimal Player Server", 165, 64, 145, tostring(State.Config.HopMinPlayers or 5))
+    local hopMinPlayersBox = makeSmallInput(hopCard, "Minimal Player Server", 165, 70, 145, tostring(State.Config.HopMinPlayers or 5))
     hopMinPlayersBox.FocusLost:Connect(function()
         local v = math.max(1, math.floor(parseNum(hopMinPlayersBox.Text, 5)))
         State.Config.HopMinPlayers = v
@@ -3204,7 +3204,7 @@ local function buildBoothHopTab()
         saveConfig()
     end)
 
-    local hopMaxPlayersBox = makeSmallInput(hopCard, "Maksimal Player Server", 320, 64, 145, tostring(State.Config.HopMaxPlayers or 25))
+    local hopMaxPlayersBox = makeSmallInput(hopCard, "Maksimal Player Server", 320, 70, 145, tostring(State.Config.HopMaxPlayers or 25))
     hopMaxPlayersBox.FocusLost:Connect(function()
         local v = math.max(1, math.floor(parseNum(hopMaxPlayersBox.Text, 25)))
         State.Config.HopMaxPlayers = math.max(v, tonumber(State.Config.HopMinPlayers) or 1)
@@ -3213,8 +3213,8 @@ local function buildBoothHopTab()
     end)
 
     local hopNowBtn = create("TextButton", {
-        Size = UDim2.fromOffset(140, 24),
-        Position = UDim2.fromOffset(10, 96),
+        Size = UDim2.new(0.5, -15, 0, 28),
+        Position = UDim2.new(0, 10, 0, 124),
         BackgroundColor3 = Color3.fromRGB(28, 44, 64),
         Font = Enum.Font.GothamBold,
         Text = "[*] Hop Server Now",
@@ -3229,8 +3229,8 @@ local function buildBoothHopTab()
     end)
 
     local resetTimerBtn = create("TextButton", {
-        Size = UDim2.fromOffset(120, 24),
-        Position = UDim2.fromOffset(160, 122),
+        Size = UDim2.new(0.5, -15, 0, 28),
+        Position = UDim2.new(0.5, 5, 0, 124),
         BackgroundColor3 = THEME.BgInput,
         Font = Enum.Font.GothamBold,
         Text = "Reset Timer",
