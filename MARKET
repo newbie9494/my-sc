@@ -1,3 +1,37 @@
+--// R-HUB MARKET DIAGNOSTIC GUARD
+local function __RHubMarketReportError(section, message, trace)
+    local detail = tostring(message or "Unknown error")
+    local output = "R-HUB MARKET ERROR [" .. tostring(section or "UNKNOWN") .. "] " .. detail
+    if trace and tostring(trace) ~= "" then
+        output = output .. "\nTRACE: " .. tostring(trace)
+    end
+    if type(warn) == "function" then
+        warn(output)
+    else
+        print(output)
+    end
+end
+
+local function __RHubMarketClassify(trace)
+    local t = string.lower(tostring(trace or ""))
+    if string.find(t, "openitempickermodal", 1, true) or string.find(t, "getallinventoryitems", 1, true) then return "INVENTORY PICKER" end
+    if string.find(t, "autobuy", 1, true) or string.find(t, "buildautobuytab", 1, true) then return "AUTO BUY" end
+    if string.find(t, "autosell", 1, true) or string.find(t, "buildautoselltab", 1, true) then return "AUTO SELL" end
+    if string.find(t, "buildinventorytab", 1, true) then return "INVENTORY TAB" end
+    if string.find(t, "booth", 1, true) then return "BOOTH SYSTEM" end
+    return "CLIENT RUNTIME"
+end
+
+-- Tangkap error runtime yang dilaporkan Roblox ke ScriptContext (jika tersedia).
+pcall(function()
+    local scriptContext = game:GetService("ScriptContext")
+    scriptContext.Error:Connect(function(message, stackTrace)
+        local section = __RHubMarketClassify(stackTrace)
+        __RHubMarketReportError(section, message, stackTrace)
+    end)
+end)
+
+local function __RHubMarketMain()
 --[[
     R-HUB V1.0 | MARKET SYSTEM (Grow a Garden - Trade World)
     Built directly from verified game modules & remotes:
@@ -3799,3 +3833,16 @@ end
 
 
 
+
+end
+
+local __rhubOk, __rhubErr = xpcall(__RHubMarketMain, function(err)
+    local trace = tostring(err)
+    pcall(function() trace = debug.traceback(tostring(err), 2) end)
+    return trace
+end)
+if not __rhubOk then
+    local section = __RHubMarketClassify(__rhubErr)
+    if section == "CLIENT RUNTIME" then section = "STARTUP" end
+    __RHubMarketReportError(section, __rhubErr)
+end
