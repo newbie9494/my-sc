@@ -44,50 +44,24 @@ local function safeRequire(inst)
     return nil
 end
 
--- Gunakan WaitForChild untuk modul penting. FindFirstChild saat startup bisa
--- mengembalikan nil jika modul belum selesai direplikasi, sehingga katalog pet
--- dan pembaca inventory akan terkunci sebagai tabel kosong sampai script di-reload.
-local function waitChild(parent, childName, timeout)
-    if not parent then return nil end
-    local ok, result = pcall(function()
-        return parent:WaitForChild(childName, timeout or 20)
-    end)
-    if ok then return result end
-    return nil
-end
+local DataService = safeRequire(Modules and Modules:FindFirstChild("DataService"))
+local ReplicationReciever = Modules and safeRequire(Modules:FindFirstChild("ReplicationReciever"))
+local TeleportUIController = Modules and safeRequire(Modules:FindFirstChild("TeleportUIController"))
+local ItemNameFinder = Modules and safeRequire(Modules:FindFirstChild("ItemNameFinder"))
+local CalculateWeight = safeRequire(ReplicatedStorage:FindFirstChild("Calculate_Weight"))
+local MutationHandler = Modules and safeRequire(Modules:FindFirstChild("MutationHandler"))
 
-local DataService = safeRequire(waitChild(Modules, "DataService", 30))
-local ReplicationReciever = safeRequire(waitChild(Modules, "ReplicationReciever", 20))
-local TeleportUIController = safeRequire(waitChild(Modules, "TeleportUIController", 10))
-local ItemNameFinder = safeRequire(waitChild(Modules, "ItemNameFinder", 20))
-local CalculateWeight = safeRequire(waitChild(ReplicatedStorage, "Calculate_Weight", 10))
-local MutationHandler = safeRequire(waitChild(Modules, "MutationHandler", 10))
+local TradeControllers = Modules and Modules:FindFirstChild("TradeControllers")
+local TradeWorldController = safeRequire(TradeControllers and TradeControllers:FindFirstChild("TradeWorldController"))
 
-local TradeControllers = waitChild(Modules, "TradeControllers", 10)
-local TradeWorldController = safeRequire(waitChild(TradeControllers, "TradeWorldController", 10))
-
-local TradeBoothsData = safeRequire(waitChild(DataFolder, "TradeBoothsData", 10))
-local TradeWorldData = safeRequire(waitChild(DataFolder, "TradeWorldData", 10))
-local PetRegistryModule = waitChild(DataFolder, "PetRegistry", 30)
-local PetRegistry = safeRequire(PetRegistryModule)
-local PetList = (type(PetRegistry) == "table" and type(PetRegistry.PetList) == "table" and PetRegistry.PetList) or {}
--- Pada struktur game yang sama dengan script AUTOHATCH referensi, PetMutationRegistry
--- berada di dalam Data.PetRegistry, bukan langsung di Modules.
-local PetMutationRegistry = safeRequire(waitChild(PetRegistryModule, "PetMutationRegistry", 10))
-local PetServices = waitChild(Modules, "PetServices", 10)
-local PetUtilities = safeRequire(waitChild(PetServices, "PetUtilities", 10))
-local SeedData = safeRequire(waitChild(DataFolder, "SeedData", 20)) or {}
-local EnumRegistry = waitChild(DataFolder, "EnumRegistry", 10)
-local InventoryServiceEnums = safeRequire(waitChild(EnumRegistry, "InventoryServiceEnums", 10)) or {}
-
-local function getPetCatalog()
-    -- Ambil tabel katalog terbaru dari module; jangan hanya mengandalkan snapshot
-    -- saat startup jika PetRegistry baru selesai direplikasi.
-    if type(PetRegistry) == "table" and type(PetRegistry.PetList) == "table" then
-        PetList = PetRegistry.PetList
-    end
-    return type(PetList) == "table" and PetList or {}
-end
+local TradeBoothsData = DataFolder and safeRequire(DataFolder:FindFirstChild("TradeBoothsData"))
+local TradeWorldData = DataFolder and safeRequire(DataFolder:FindFirstChild("TradeWorldData"))
+local PetRegistry = safeRequire(DataFolder and DataFolder:FindFirstChild("PetRegistry"))
+local PetList = (PetRegistry and PetRegistry.PetList) or {}
+local PetMutationRegistry = safeRequire(Modules and Modules:FindFirstChild("PetMutationRegistry"))
+local PetUtilities = safeRequire(Modules and Modules:FindFirstChild("PetServices") and Modules.PetServices:FindFirstChild("PetUtilities"))
+local SeedData = safeRequire(DataFolder and DataFolder:FindFirstChild("SeedData")) or {}
+local InventoryServiceEnums = safeRequire(DataFolder and DataFolder:FindFirstChild("EnumRegistry") and DataFolder.EnumRegistry:FindFirstChild("InventoryServiceEnums")) or {}
 
 local TradeEvents = GameEvents and GameEvents:WaitForChild("TradeEvents", 10)
 local BoothEvents = TradeEvents and TradeEvents:WaitForChild("Booths", 10)
@@ -1985,10 +1959,9 @@ local function openItemPickerModal(categoryFilter, onPicked)
         pushItem("ALL", "Any", " (Semua Item)")
     end
 
-    -- Ambil item langsung dari inventory pemain (sumber utama)
-    -- Picker harus menampilkan seluruh isi inventory, termasuk favorit/locked/
-    -- item yang sudah ter-listing. Pengecualian tersebut tetap diterapkan oleh
-    -- autoSellStep melalui getAllInventoryItems(false), bukan pada daftar pilihan.
+    -- Ambil seluruh item inventory untuk daftar pilihan.
+    -- Filter favorit/locked/listed tetap dipakai oleh proses Auto Sell,
+    -- bukan saat menampilkan daftar pilihan.
     local allItems = getAllInventoryItems(true)
     for _, it in ipairs(allItems) do
         if categoryFilter == "Pet" or categoryFilter == "Any" then
@@ -2005,9 +1978,8 @@ local function openItemPickerModal(categoryFilter, onPicked)
 
     -- Tambahkan dari PetList module game jika tersedia (untuk item yang mungkin belum di inventory)
     if categoryFilter == "Pet" or categoryFilter == "Any" then
-        local petCatalog = getPetCatalog()
-        if next(petCatalog) ~= nil then
-            for pName in pairs(petCatalog) do
+        if PetList then
+            for pName in pairs(PetList) do
                 if not seen["Pet:" .. pName] then
                     pushItem(pName, "Pet", " (Tidak di Inventory)")
                 end
@@ -2032,7 +2004,7 @@ local function openItemPickerModal(categoryFilter, onPicked)
         local bInBag = string.find(b.Label or "", "Bag:") ~= nil
         if aInBag ~= bInBag then return aInBag end
         if a.Category ~= b.Category then return a.Category < b.Category end
-        return tostring(a.Name) < tostring(b.Name)
+        return a.Name < b.Name
     end)
 
     local function renderModal()
