@@ -3067,7 +3067,7 @@ buildAutoBuyTab()
 
 --// =====================================================
 --// SUB-TAB 3: BOOTH & HOP SERVER SETTINGS
---// =====================================================
+-- Responsive layout: vertical cards + horizontal rows that size from parent width.
 local function buildBoothHopTab()
     local bhView = SubTabFrames["Booth & Hop"]
     local bhScroll = create("ScrollingFrame", {
@@ -3080,67 +3080,145 @@ local function buildBoothHopTab()
         CanvasSize = UDim2.fromScale(0, 0),
         Parent = bhView,
     })
-    create("UIListLayout", { Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder, Parent = bhScroll })
-
-    -- Card 1: Auto Claim Booth & Listing Settings
-    local boothCard = create("Frame", {
-        Size = UDim2.new(1, -6, 0, 154),
-        BackgroundColor3 = THEME.BgCard,
-        LayoutOrder = 1,
+    create("UIPadding", {
+        PaddingLeft = UDim.new(0, 4), PaddingRight = UDim.new(0, 8),
+        PaddingTop = UDim.new(0, 4), PaddingBottom = UDim.new(0, 8),
         Parent = bhScroll,
     })
-    addCorner(boothCard, 8)
-    addStroke(boothCard, THEME.Border, 1)
-
-    create("TextLabel", {
-        Size = UDim2.new(1, -16, 0, 22),
-        Position = UDim2.fromOffset(10, 6),
-        BackgroundTransparency = 1,
-        Font = Enum.Font.GothamBold,
-        Text = "Auto Claim Booth & Listing Settings",
-        TextSize = 12,
-        TextColor3 = THEME.Accent,
-        TextXAlignment = Enum.TextXAlignment.Left,
-        Parent = boothCard,
+    create("UIListLayout", {
+        Padding = UDim.new(0, 10), SortOrder = Enum.SortOrder.LayoutOrder,
+        Parent = bhScroll,
     })
 
-    local function makeToggleBtn(parent, xScale, xOff, y, wScale, wOff, label, cfgKey)
-        local btn = create("TextButton", {
-            Size = UDim2.new(wScale, wOff, 0, 26),
-            Position = UDim2.new(xScale, xOff, 0, y),
-            BackgroundColor3 = State.Config[cfgKey] and THEME.Accent or THEME.BgInput,
-            Font = Enum.Font.GothamBold,
-            Text = (State.Config[cfgKey] and "OK " or "X ") .. label,
-            TextSize = 10,
-            TextColor3 = State.Config[cfgKey] and THEME.TextDark or THEME.TextSecondary,
+    local function makeCard(parent, order, height)
+        local card = create("Frame", {
+            Size = UDim2.new(1, -2, 0, height),
+            BackgroundColor3 = THEME.BgCard,
+            LayoutOrder = order,
             Parent = parent,
         })
-        addCorner(btn, 6)
+        addCorner(card, 9)
+        addStroke(card, THEME.Border, 1)
+        return card
+    end
+
+    local function makeCardTitle(parent, title)
+        create("TextLabel", {
+            Size = UDim2.new(1, -24, 0, 24),
+            Position = UDim2.fromOffset(12, 7),
+            BackgroundTransparency = 1,
+            Font = Enum.Font.GothamBold,
+            Text = title,
+            TextSize = 12,
+            TextColor3 = THEME.Accent,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+            Parent = parent,
+        })
+    end
+
+    local function makeRow(parent, y, height, gap)
+        local row = create("Frame", {
+            Size = UDim2.new(1, -24, 0, height),
+            Position = UDim2.fromOffset(12, y),
+            BackgroundTransparency = 1,
+            Parent = parent,
+        })
+        create("UIListLayout", {
+            FillDirection = Enum.FillDirection.Horizontal,
+            HorizontalAlignment = Enum.HorizontalAlignment.Left,
+            VerticalAlignment = Enum.VerticalAlignment.Center,
+            Padding = UDim.new(0, gap or 8),
+            SortOrder = Enum.SortOrder.LayoutOrder,
+            Parent = row,
+        })
+        return row
+    end
+
+    local function makeToggleBtn(parent, label, cfgKey, order, widthScale)
+        local btn = create("TextButton", {
+            Size = UDim2.new(widthScale or 0.5, widthScale and 0 or -4, 1, 0),
+            BackgroundColor3 = State.Config[cfgKey] and THEME.Accent or THEME.BgInput,
+            Font = Enum.Font.GothamBold,
+            Text = (State.Config[cfgKey] and "✓  " or "○  ") .. label,
+            TextSize = 10,
+            TextWrapped = true,
+            TextColor3 = State.Config[cfgKey] and THEME.TextDark or THEME.TextSecondary,
+            LayoutOrder = order or 1,
+            Parent = parent,
+        })
+        addCorner(btn, 7)
         btn.MouseButton1Click:Connect(function()
             State.Config[cfgKey] = not State.Config[cfgKey]
             saveConfig()
             btn.BackgroundColor3 = State.Config[cfgKey] and THEME.Accent or THEME.BgInput
             btn.TextColor3 = State.Config[cfgKey] and THEME.TextDark or THEME.TextSecondary
-            btn.Text = (State.Config[cfgKey] and "OK " or "X ") .. label
+            btn.Text = (State.Config[cfgKey] and "✓  " or "○  ") .. label
         end)
         return btn
     end
 
-    makeToggleBtn(boothCard, 0, 10, 34, 1, -20, "Auto Claim Booth", "AutoClaimBooth")
+    local function makeActionButton(parent, label, color, textColor, order, callback)
+        local btn = create("TextButton", {
+            Size = UDim2.new(0.5, -4, 1, 0),
+            BackgroundColor3 = color,
+            Font = Enum.Font.GothamBold,
+            Text = label,
+            TextSize = 10,
+            TextWrapped = true,
+            TextColor3 = textColor,
+            LayoutOrder = order or 1,
+            Parent = parent,
+        })
+        addCorner(btn, 7)
+        addStroke(btn, color == THEME.BgInput and THEME.Border or color, 1)
+        btn.MouseButton1Click:Connect(callback)
+        return btn
+    end
 
-    local claimNowBtn = create("TextButton", {
-        Size = UDim2.new(1, -20, 0, 28),
-        Position = UDim2.fromOffset(10, 68),
-        BackgroundColor3 = THEME.BgInput,
-        Font = Enum.Font.GothamBold,
-        Text = "Claim Booth Now",
-        TextSize = 10,
-        TextColor3 = THEME.Accent,
-        Parent = boothCard,
-    })
-    addCorner(claimNowBtn, 6)
-    addStroke(claimNowBtn, THEME.AccentDim, 1)
-    claimNowBtn.MouseButton1Click:Connect(function()
+    local function makeHopInput(parent, labelText, defaultText, order, onSave)
+        local field = create("Frame", {
+            Size = UDim2.new(1/3, -6, 1, 0),
+            BackgroundTransparency = 1,
+            LayoutOrder = order,
+            Parent = parent,
+        })
+        create("TextLabel", {
+            Size = UDim2.new(1, 0, 0, 16),
+            BackgroundTransparency = 1,
+            Font = Enum.Font.Gotham,
+            Text = labelText,
+            TextSize = 9,
+            TextColor3 = THEME.TextSecondary,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+            Parent = field,
+        })
+        local box = create("TextBox", {
+            Size = UDim2.new(1, 0, 0, 26),
+            Position = UDim2.fromOffset(0, 18),
+            BackgroundColor3 = THEME.BgInput,
+            Font = Enum.Font.GothamBold,
+            Text = tostring(defaultText),
+            TextSize = 10,
+            TextColor3 = THEME.TextPrimary,
+            ClearTextOnFocus = false,
+            Parent = field,
+        })
+        addCorner(box, 6)
+        addStroke(box, THEME.Border, 1)
+        box.FocusLost:Connect(function() onSave(box) end)
+        return box
+    end
+
+    -- Card 1: Booth
+    local boothCard = makeCard(bhScroll, 1, 174)
+    makeCardTitle(boothCard, "AUTO CLAIM BOOTH")
+    local boothToggleRow = makeRow(boothCard, 38, 34, 8)
+    makeToggleBtn(boothToggleRow, "Auto Claim Booth", "AutoClaimBooth", 1, 1)
+
+    local claimRow = makeRow(boothCard, 80, 32, 8)
+    makeActionButton(claimRow, "Claim Booth Now", THEME.BgInput, THEME.Accent, 1, function()
         spawn(function()
             local prev = State.Running
             State.Running = true
@@ -3150,105 +3228,60 @@ local function buildBoothHopTab()
     end)
 
     create("TextLabel", {
-        Size = UDim2.new(1, -20, 0, 38),
-        Position = UDim2.fromOffset(10, 106),
+        Size = UDim2.new(1, -24, 0, 42),
+        Position = UDim2.fromOffset(12, 120),
         BackgroundTransparency = 1,
         Font = Enum.Font.Gotham,
         TextWrapped = true,
-        Text = "Prioritas: Barisan Depan (inner ring) -> Barisan Belakang (outer ring). Jika berada di belakang dan depan kosong, otomatis pindah ke depan.",
+        Text = "Prioritas: Barisan Depan (inner ring), lalu Barisan Belakang (outer ring). Jika berada di belakang dan booth depan kosong, sistem otomatis pindah ke depan.",
         TextSize = 9,
         TextColor3 = THEME.TextSecondary,
         TextXAlignment = Enum.TextXAlignment.Left,
+        TextYAlignment = Enum.TextYAlignment.Top,
         Parent = boothCard,
     })
 
-    -- Card 2: Auto Hop Server
-    local hopCard = create("Frame", {
-        Size = UDim2.new(1, -6, 0, 198),
-        BackgroundColor3 = THEME.BgCard,
-        LayoutOrder = 2,
-        Parent = bhScroll,
-    })
-    addCorner(hopCard, 8)
-    addStroke(hopCard, THEME.Border, 1)
+    -- Card 2: Server hop
+    local hopCard = makeCard(bhScroll, 2, 214)
+    makeCardTitle(hopCard, "AUTO HOP SERVER")
+    local hopToggleRow = makeRow(hopCard, 38, 36, 8)
+    makeToggleBtn(hopToggleRow, "Auto Hop (No Sale)", "AutoHopEnabled", 1)
+    makeToggleBtn(hopToggleRow, "Auto ON di Server Baru", "AutoResumeAfterHop", 2)
 
-    create("TextLabel", {
-        Size = UDim2.new(1, -16, 0, 22),
-        Position = UDim2.fromOffset(10, 6),
-        BackgroundTransparency = 1,
-        Font = Enum.Font.GothamBold,
-        Text = "Auto Hop Server (No-Sale Timer + Auto Re-Execute)",
-        TextSize = 12,
-        TextColor3 = THEME.Accent,
-        TextXAlignment = Enum.TextXAlignment.Left,
-        Parent = hopCard,
-    })
-
-    makeToggleBtn(hopCard, 0, 10, 34, 0.5, -15, "Auto Hop (No Sale)", "AutoHopEnabled")
-    makeToggleBtn(hopCard, 0.5, 5, 34, 0.5, -15, "Auto ON di Server Baru", "AutoResumeAfterHop")
-
-    local hopMinBox = makeSmallInput(hopCard, "Waktu Tanpa Penjualan (Menit)", 10, 70, 145, tostring(State.Config.HopMinutes))
-    hopMinBox.FocusLost:Connect(function()
-        local v = math.max(1, math.floor(parseNum(hopMinBox.Text, 10)))
+    local inputRow = makeRow(hopCard, 84, 48, 8)
+    local hopMinBox = makeHopInput(inputRow, "Tanpa Penjualan (Menit)", State.Config.HopMinutes, 1, function(box)
+        local v = math.max(1, math.floor(parseNum(box.Text, 10)))
         State.Config.HopMinutes = v
-        hopMinBox.Text = tostring(v)
+        box.Text = tostring(v)
         saveConfig()
     end)
-
-    local hopMinPlayersBox = makeSmallInput(hopCard, "Minimal Player Server", 165, 70, 145, tostring(State.Config.HopMinPlayers or 5))
-    hopMinPlayersBox.FocusLost:Connect(function()
-        local v = math.max(1, math.floor(parseNum(hopMinPlayersBox.Text, 5)))
+    local hopMinPlayersBox = makeHopInput(inputRow, "Minimal Player", State.Config.HopMinPlayers or 5, 2, function(box)
+        local v = math.max(1, math.floor(parseNum(box.Text, 5)))
         State.Config.HopMinPlayers = v
-        if State.Config.HopMaxPlayers < v then State.Config.HopMaxPlayers = v end
-        hopMinPlayersBox.Text = tostring(v)
+        if (tonumber(State.Config.HopMaxPlayers) or 25) < v then
+            State.Config.HopMaxPlayers = v
+        end
+        box.Text = tostring(v)
         saveConfig()
     end)
-
-    local hopMaxPlayersBox = makeSmallInput(hopCard, "Maksimal Player Server", 320, 70, 145, tostring(State.Config.HopMaxPlayers or 25))
-    hopMaxPlayersBox.FocusLost:Connect(function()
-        local v = math.max(1, math.floor(parseNum(hopMaxPlayersBox.Text, 25)))
+    local hopMaxPlayersBox = makeHopInput(inputRow, "Maksimal Player", State.Config.HopMaxPlayers or 25, 3, function(box)
+        local v = math.max(1, math.floor(parseNum(box.Text, 25)))
         State.Config.HopMaxPlayers = math.max(v, tonumber(State.Config.HopMinPlayers) or 1)
-        hopMaxPlayersBox.Text = tostring(State.Config.HopMaxPlayers)
+        box.Text = tostring(State.Config.HopMaxPlayers)
         saveConfig()
     end)
 
-    local hopNowBtn = create("TextButton", {
-        Size = UDim2.new(0.5, -15, 0, 28),
-        Position = UDim2.new(0, 10, 0, 124),
-        BackgroundColor3 = Color3.fromRGB(28, 44, 64),
-        Font = Enum.Font.GothamBold,
-        Text = "[*] Hop Server Now",
-        TextSize = 10,
-        TextColor3 = THEME.Blue,
-        Parent = hopCard,
-    })
-    addCorner(hopNowBtn, 6)
-    addStroke(hopNowBtn, THEME.Blue, 1)
-    hopNowBtn.MouseButton1Click:Connect(function()
+    local actionRow = makeRow(hopCard, 150, 34, 8)
+    makeActionButton(actionRow, "Hop Server Now", Color3.fromRGB(28, 44, 64), THEME.Blue, 1, function()
         spawn(performServerHop)
     end)
-
-    local resetTimerBtn = create("TextButton", {
-        Size = UDim2.new(0.5, -15, 0, 28),
-        Position = UDim2.new(0.5, 5, 0, 124),
-        BackgroundColor3 = THEME.BgInput,
-        Font = Enum.Font.GothamBold,
-        Text = "Reset Timer",
-        TextSize = 10,
-        TextColor3 = THEME.TextPrimary,
-        Parent = hopCard,
-    })
-    addCorner(resetTimerBtn, 6)
-    addStroke(resetTimerBtn, THEME.Border, 1)
-    resetTimerBtn.MouseButton1Click:Connect(function()
+    makeActionButton(actionRow, "Reset Timer", THEME.BgInput, THEME.TextPrimary, 2, function()
         State.Session.LastSaleTime = os.clock()
         setStatus("Timer Hop Server di-reset!")
     end)
-
 end
 buildBoothHopTab()
 
---// =====================================================
 --// PAGE 2: LOGS (Session Summary & Real-Time Feed)
 --// =====================================================
 local function buildLogsTab()
