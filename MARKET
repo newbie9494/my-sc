@@ -1536,6 +1536,7 @@ local ScreenGui = create("ScreenGui", {
     Name = UI_NAME,
     ResetOnSpawn = false,
     ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+    DisplayOrder = 9999,
     IgnoreGuiInset = true,
     Parent = GuiParent,
 })
@@ -1874,7 +1875,9 @@ local ModalBox = create("Frame", {
     Size = UDim2.fromOffset(420, 400),
     Position = UDim2.new(0.5, -210, 0.5, -160),
     BackgroundColor3 = THEME.BgMain,
-    ZIndex = 31,
+    Active = true,
+    ClipsDescendants = true,
+    ZIndex = 101,
     Parent = ModalOverlay,
 })
 addCorner(ModalBox, 10)
@@ -1937,7 +1940,8 @@ local ManualLabel = create("TextLabel", {
     Parent = ModalBox,
 })
 local CustomItemInput = create("TextBox", {
-    Position = UDim2.fromOffset(12, 68),
+    Size = UDim2.new(1, -104, 0, 26),
+    Position = UDim2.fromOffset(12, 82),
     BackgroundColor3 = THEME.BgInput,
     Font = Enum.Font.Gotham,
     PlaceholderText = "Ketik nama item secara manual...",
@@ -1954,7 +1958,7 @@ addStroke(CustomItemInput, THEME.Border, 1)
 
 local CustomItemBtn = create("TextButton", {
     Size = UDim2.new(0, 70, 0, 26),
-    Position = UDim2.new(1, -82, 0, 76),
+    Position = UDim2.new(1, -82, 0, 82),
     BackgroundColor3 = THEME.Accent,
     Font = Enum.Font.GothamBold,
     Text = "Gunakan Custom",
@@ -1967,8 +1971,8 @@ addCorner(CustomItemBtn, 6)
 addStroke(CustomItemBtn, THEME.Border, 1)
 
 local ModalScroll = create("ScrollingFrame", {
-    Position = UDim2.fromOffset(12, 132),
-    Size = UDim2.new(1, -24, 1, -142),
+    Position = UDim2.fromOffset(12, 118),
+    Size = UDim2.new(1, -24, 1, -128),
     BackgroundTransparency = 1,
     BorderSizePixel = 0,
     ScrollBarThickness = 4,
@@ -1991,13 +1995,31 @@ local conn = nil
 local function openItemPickerModal(categoryFilter, onPicked)
     currentOnPicked = onPicked
     currentPickerCategory = categoryFilter or "Pet"
+    ModalTitle.Text = "Pilih Item (" .. tostring(currentPickerCategory) .. ")"
     ModalSearch.Text = ""
     CustomItemInput.Text = ""
+
+    -- Tampilkan modal terlebih dahulu. Pengambilan data katalog tidak boleh
+    -- menggagalkan pembukaan popup jika modul game berubah format.
+    ModalOverlay.Visible = true
+    ModalOverlay.Active = true
+    ModalOverlay.ZIndex = 100
+    ModalBox.ZIndex = 101
+    ModalTitle.ZIndex = 102
+    ModalClose.ZIndex = 102
+    ModalSearch.ZIndex = 102
+    ManualLabel.ZIndex = 102
+    CustomItemInput.ZIndex = 102
+    CustomItemBtn.ZIndex = 102
+    ModalScroll.ZIndex = 102
+
     local seen = {}
     local items = {}
-
     local function pushItem(rawName, cat, extraLabel)
-        if not rawName or rawName == "" then return end
+        if rawName == nil then return end
+        rawName = tostring(rawName)
+        cat = tostring(cat or "Pet")
+        if rawName == "" then return end
         local key = cat .. ":" .. rawName
         if seen[key] then return end
         seen[key] = true
@@ -2012,117 +2034,136 @@ local function openItemPickerModal(categoryFilter, onPicked)
         pushItem("ALL", "Any", " (Semua Item)")
     end
 
-    -- Ambil item langsung dari inventory pemain (sumber utama)
-    local allItems = getAllInventoryItems(false)
-    for _, it in ipairs(allItems) do
-        if categoryFilter == "Pet" or categoryFilter == "Any" then
-            if it.Type == "Pet" then
-                pushItem(it.RawName, "Pet", " (Bag: x1)")
-            end
-        end
-        if categoryFilter == "Holdable" or categoryFilter == "Any" then
-            if it.Type == "Holdable" then
-                pushItem(it.RawName, "Holdable", " (Bag: x1)")
+    -- Setiap sumber data diproses terpisah agar kegagalan satu modul tidak
+    -- menghentikan picker atau menghalangi sumber data yang lain.
+    local inventoryOk, allItems = pcall(getAllInventoryItems, false)
+    if inventoryOk and type(allItems) == "table" then
+        for _, it in pairs(allItems) do
+            if type(it) == "table" then
+                local rawName = it.RawName or it.DisplayName or it.Name
+                if (categoryFilter == "Pet" or categoryFilter == "Any") and it.Type == "Pet" then
+                    pushItem(rawName, "Pet", " (Inventory)")
+                elseif (categoryFilter == "Holdable" or categoryFilter == "Any") and it.Type == "Holdable" then
+                    pushItem(rawName, "Holdable", " (Inventory)")
+                end
             end
         end
     end
 
-    -- Tambahkan dari PetList module game jika tersedia (untuk item yang mungkin belum di inventory)
     if categoryFilter == "Pet" or categoryFilter == "Any" then
-        if PetList then
-            for pName in pairs(PetList) do
-                if not seen["Pet:" .. pName] then
-                    pushItem(pName, "Pet", " (Tidak di Inventory)")
+        if type(PetList) == "table" then
+            for pName, petInfo in pairs(PetList) do
+                local name = (type(petInfo) == "table" and (petInfo.Name or petInfo.DisplayName or petInfo.PetType)) or pName
+                if type(name) == "string" or type(name) == "number" then
+                    pushItem(name, "Pet", " (Katalog Game)")
                 end
             end
         end
     end
 
-    -- Tambahkan dari SeedData module game jika tersedia
     if categoryFilter == "Holdable" or categoryFilter == "Any" then
-        if SeedData then
-            for sName in pairs(SeedData) do
-                if not seen["Holdable:" .. sName] then
-                    pushItem(sName, "Holdable", " (Tidak di Inventory)")
+        if type(SeedData) == "table" then
+            for seedName, seedInfo in pairs(SeedData) do
+                local name = (type(seedInfo) == "table" and (seedInfo.SeedName or seedInfo.ItemName or seedInfo.Name)) or seedName
+                if type(name) == "string" or type(name) == "number" then
+                    pushItem(name, "Holdable", " (Katalog Game)")
                 end
             end
         end
     end
 
-    -- Urutkan: item di inventory dulu, lalu module game, lalu nama alfabetis
     table.sort(items, function(a, b)
-        local aInBag = string.find(a.Label or "", "Bag:") ~= nil
-        local bInBag = string.find(b.Label or "", "Bag:") ~= nil
+        local aInBag = string.find(a.Label or "", "Inventory", 1, true) ~= nil
+        local bInBag = string.find(b.Label or "", "Inventory", 1, true) ~= nil
         if aInBag ~= bInBag then return aInBag end
         if a.Category ~= b.Category then return a.Category < b.Category end
-        return a.Name < b.Name
+        return string.lower(tostring(a.Name)) < string.lower(tostring(b.Name))
     end)
 
     local function renderModal()
-        for _, c in ipairs(ModalScroll:GetChildren()) do
-            if c:IsA("TextButton") or (c:IsA("TextLabel") and c.Name == "EmptyMsg") then c:Destroy() end
+        for _, child in ipairs(ModalScroll:GetChildren()) do
+            if child:IsA("TextButton") or (child:IsA("TextLabel") and child.Name == "EmptyMsg") then
+                child:Destroy()
+            end
         end
-        local q = string.lower(ModalSearch.Text or "")
-        for idx, it in ipairs(items) do
-            if q == "" or string.find(string.lower(it.Label), q, 1, true) then
-                local b = create("TextButton", {
+        local query = string.lower(tostring(ModalSearch.Text or ""))
+        local shown = 0
+        for idx, item in ipairs(items) do
+            if query == "" or string.find(string.lower(item.Label), query, 1, true) then
+                shown = shown + 1
+                local button = create("TextButton", {
                     Size = UDim2.new(1, -6, 0, 26),
                     BackgroundColor3 = THEME.BgCard,
                     Font = Enum.Font.GothamBold,
-                    Text = "  " .. it.Label,
+                    Text = "  " .. item.Label,
                     TextSize = 11,
                     TextColor3 = THEME.TextPrimary,
                     TextXAlignment = Enum.TextXAlignment.Left,
                     TextTruncate = Enum.TextTruncate.AtEnd,
                     LayoutOrder = idx,
-                    ZIndex = 33,
+                    ZIndex = 103,
                     Parent = ModalScroll,
                 })
-                addCorner(b, 6)
-                addStroke(b, THEME.Border, 1)
-                b.MouseButton1Click:Connect(function()
+                addCorner(button, 6)
+                addStroke(button, THEME.Border, 1)
+                button.MouseButton1Click:Connect(function()
                     ModalOverlay.Visible = false
-                    onPicked(it.Name, it.Category)
+                    if type(currentOnPicked) == "function" then
+                        currentOnPicked(item.Name, item.Category)
+                    end
                 end)
             end
         end
+
+        if shown == 0 then
+            create("TextLabel", {
+                Name = "EmptyMsg",
+                Size = UDim2.new(1, -12, 0, 58),
+                BackgroundTransparency = 1,
+                Font = Enum.Font.Gotham,
+                TextWrapped = true,
+                Text = (#items == 0)
+                    and "Daftar katalog tidak berhasil dibaca atau kosong.\nKetik nama item di kolom manual di atas lalu tekan Gunakan Custom."
+                    or "Item tidak ditemukan. Coba kata kunci lain atau gunakan nama manual.",
+                TextColor3 = THEME.TextMuted,
+                TextSize = 11,
+                TextXAlignment = Enum.TextXAlignment.Center,
+                ZIndex = 103,
+                Parent = ModalScroll,
+            })
+        end
     end
 
-    ModalTitle.Text = "Pilih Item (" .. tostring(categoryFilter) .. ")"
     if conn then
         conn:Disconnect()
         conn = nil
     end
     conn = ModalSearch:GetPropertyChangedSignal("Text"):Connect(function()
-        if not ModalOverlay.Visible then
-            if conn then conn:Disconnect() end
-            conn = nil
-            return
+        if ModalOverlay.Visible then
+            renderModal()
         end
-        renderModal()
     end)
-    renderModal()
 
-    -- Tampilkan pesan jika daftar kosong
-    if #items == 0 and ModalSearch.Text == "" then
-        local emptyLabel = create("TextLabel", {
+    local renderOk, renderErr = pcall(renderModal)
+    if not renderOk then
+        warn("[R-HUB Market] Gagal merender daftar item: " .. tostring(renderErr))
+        for _, child in ipairs(ModalScroll:GetChildren()) do
+            if child:IsA("TextButton") or (child:IsA("TextLabel") and child.Name == "EmptyMsg") then child:Destroy() end
+        end
+        create("TextLabel", {
             Name = "EmptyMsg",
-            Size = UDim2.new(1, -24, 0, 60),
-            Position = UDim2.fromOffset(12, 140),
+            Size = UDim2.new(1, -12, 0, 58),
             BackgroundTransparency = 1,
             Font = Enum.Font.Gotham,
-            Text = "Tidak ada item tersedia dari data game.\nKetik nama pet/buah di kotak di atas,\nkemudian klik tombol 'Gunakan Custom'.",
+            TextWrapped = true,
+            Text = "Terjadi kesalahan saat memuat daftar.\nGunakan kolom nama manual di atas.",
             TextColor3 = THEME.TextMuted,
             TextSize = 11,
-            TextXAlignment = Enum.TextXAlignment.Center,
-            ZIndex = 33,
+            ZIndex = 103,
             Parent = ModalScroll,
         })
     end
-
-    ModalOverlay.Visible = true
 end
-
 -- Satu koneksi permanen; callback memakai pilihan modal yang sedang aktif.
 CustomItemBtn.MouseButton1Click:Connect(function()
     local customName = tostring(CustomItemInput.Text or ""):gsub("^%s+", ""):gsub("%s+$", "")
