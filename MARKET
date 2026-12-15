@@ -178,6 +178,7 @@ local THEME = {
 --// Config & State
 local CONFIG_FILE = "RHub_Market_Config.json"
 local VISITED_SERVERS_FILE = "RHub_Market_Servers.json"
+local MAX_BOOTH_LISTINGS = 50 -- batas maksimum listing booth di game
 
 local State = {
     Running = false,
@@ -282,6 +283,8 @@ State.Config.WebhookEnabled = true
 State.Config.WebhookSold = true
 State.Config.WebhookBought = true
 State.Config.WebhookDisconnect = true
+State.Config.AutoMoveToFront = true
+State.Config.MaxListings = MAX_BOOTH_LISTINGS
 
 --// General Helpers
 local function parseNum(str, fallback)
@@ -1180,7 +1183,7 @@ local function ensureBoothStep()
             wait(0.2)
         end
         return getMyBoothUUID() ~= nil
-    elseif State.Config.AutoMoveToFront then
+    else
         local hasBooth, isFront = isMyBoothFrontRow()
         if hasBooth and not isFront then
             local emptyFront = findBestEmptyBooth(true)
@@ -1214,11 +1217,11 @@ local function ensureBoothStep()
 end
 
 local function autoSellStep()
-    if not State.Config.AutoSell then return end
+    if not State.Running then return end
     if not CreateListingRF then return end
     if not getMyBoothUUID() then return end
 
-    local maxL = math.clamp(tonumber(State.Config.MaxListings) or 50, 1, 50)
+    local maxL = MAX_BOOTH_LISTINGS
     local currentCount = getMyListingCount()
     if currentCount >= maxL then
         setStatus(string.format("Booth Penuh (%d/%d) - Menunggu pembeli", currentCount, maxL))
@@ -1249,7 +1252,7 @@ local function autoSellStep()
         end
 
         -- Check if Front Row opened mid-listing
-        if State.Config.AutoClaimBooth and State.Config.AutoMoveToFront then
+        if State.Config.AutoClaimBooth then
             local hasBooth, isFront = isMyBoothFrontRow()
             if hasBooth and not isFront then
                 local emptyFront = findBestEmptyBooth(true)
@@ -1280,7 +1283,7 @@ end
 
 local BuyAttemptCooldown = {}
 local function autoBuyStep()
-    if not State.Config.AutoBuy then return end
+    if not State.Running then return end
     if not BuyListingRF then return end
     local rules = State.Config.BuyRules or {}
     local activeRules = {}
@@ -2377,32 +2380,13 @@ local function buildAutoSellTab()
     addCorner(formCard, 8)
     addStroke(formCard, THEME.Border, 1)
 
-    local autoSellToggle = create("TextButton", {
-        Size = UDim2.fromOffset(122, 24),
-        Position = UDim2.fromOffset(8, 6),
-        BackgroundColor3 = State.Config.AutoSell and THEME.Accent or THEME.BgInput,
-        Font = Enum.Font.GothamBold,
-        Text = State.Config.AutoSell and "OK Auto Sell: ON" or "X Auto Sell: OFF",
-        TextSize = 10,
-        TextColor3 = State.Config.AutoSell and THEME.TextDark or THEME.TextSecondary,
-        Parent = formCard,
-    })
-    addCorner(autoSellToggle, 6)
-    autoSellToggle.MouseButton1Click:Connect(function()
-        State.Config.AutoSell = not State.Config.AutoSell
-        saveConfig()
-        autoSellToggle.BackgroundColor3 = State.Config.AutoSell and THEME.Accent or THEME.BgInput
-        autoSellToggle.TextColor3 = State.Config.AutoSell and THEME.TextDark or THEME.TextSecondary
-        autoSellToggle.Text = State.Config.AutoSell and "OK Auto Sell: ON" or "X Auto Sell: OFF"
-    end)
-
     local draftCategory = "Pet"
     local draftItemName = "Mimic Octopus"
     local editingSellIdx = nil -- index aturan yang sedang diedit, nil = tambah baru
 
     local catBtn = create("TextButton", {
         Size = UDim2.fromOffset(72, 24),
-        Position = UDim2.fromOffset(136, 6),
+        Position = UDim2.fromOffset(8, 6),
         BackgroundColor3 = THEME.BgInput,
         Font = Enum.Font.GothamBold,
         Text = "Type: Pet",
@@ -2414,8 +2398,8 @@ local function buildAutoSellTab()
     addStroke(catBtn, THEME.Border, 1)
 
     local pickItemBtn = create("TextButton", {
-        Size = UDim2.new(1, -222, 0, 24),
-        Position = UDim2.fromOffset(214, 6),
+        Size = UDim2.new(1, -94, 0, 24),
+        Position = UDim2.fromOffset(86, 6),
         BackgroundColor3 = THEME.BgInput,
         Font = Enum.Font.GothamBold,
         Text = "Select Pet/Fruit... v",
@@ -2676,25 +2660,6 @@ local function buildAutoBuyTab()
     })
     addCorner(formCard, 8)
     addStroke(formCard, THEME.Border, 1)
-
-    local autoBuyToggle = create("TextButton", {
-        Size = UDim2.fromOffset(118, 24),
-        Position = UDim2.fromOffset(8, 6),
-        BackgroundColor3 = State.Config.AutoBuy and THEME.Accent or THEME.BgInput,
-        Font = Enum.Font.GothamBold,
-        Text = State.Config.AutoBuy and "OK Auto Buy: ON" or "X Auto Buy: OFF",
-        TextSize = 10,
-        TextColor3 = State.Config.AutoBuy and THEME.TextDark or THEME.TextSecondary,
-        Parent = formCard,
-    })
-    addCorner(autoBuyToggle, 6)
-    autoBuyToggle.MouseButton1Click:Connect(function()
-        State.Config.AutoBuy = not State.Config.AutoBuy
-        saveConfig()
-        autoBuyToggle.BackgroundColor3 = State.Config.AutoBuy and THEME.Accent or THEME.BgInput
-        autoBuyToggle.TextColor3 = State.Config.AutoBuy and THEME.TextDark or THEME.TextSecondary
-        autoBuyToggle.Text = State.Config.AutoBuy and "OK Auto Buy: ON" or "X Auto Buy: OFF"
-    end)
 
     local tpBuyToggle = create("TextButton", {
         Size = UDim2.fromOffset(92, 24),
@@ -3162,23 +3127,6 @@ local function buildBoothHopTab()
     end
 
     makeToggleBtn(boothCard, 0, 10, 32, 0.48, -12, "Auto Claim Booth", "AutoClaimBooth")
-    makeToggleBtn(boothCard, 0.5, 2, 32, 0.48, -12, "Auto Pindah ke Depan", "AutoMoveToFront")
-
-    local maxLBox = makeSmallInput(boothCard, "Max Booth Listings (1-50)", 10, 64, 150, tostring(State.Config.MaxListings))
-    maxLBox.FocusLost:Connect(function()
-        local v = math.clamp(math.floor(parseNum(maxLBox.Text, 50)), 1, 50)
-        State.Config.MaxListings = v
-        maxLBox.Text = tostring(v)
-        saveConfig()
-    end)
-
-    local listDelayBox = makeSmallInput(boothCard, "Delay Pasang (sec)", 170, 64, 130, tostring(State.Config.ListDelay))
-    listDelayBox.FocusLost:Connect(function()
-        local v = math.clamp(parseNum(listDelayBox.Text, 0.35), 0.1, 10)
-        State.Config.ListDelay = v
-        listDelayBox.Text = tostring(v)
-        saveConfig()
-    end)
 
     local claimNowBtn = create("TextButton", {
         Size = UDim2.new(1, -314, 0, 24),
@@ -3615,7 +3563,7 @@ spawn(function()
             local hasBooth, isFront = isMyBoothFrontRow()
             local boothTag = hasBooth and (isFront and "Depan" or "Belakang") or "Belum Claim"
             local listed = getMyListingCount()
-            local maxL = math.clamp(tonumber(State.Config.MaxListings) or 50, 1, 50)
+            local maxL = MAX_BOOTH_LISTINGS
             local hopStr = "OFF"
             if State.Config.AutoHopEnabled then
                 local hopSec = math.max(1, tonumber(State.Config.HopMinutes) or 10) * 60
