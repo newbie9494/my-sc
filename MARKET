@@ -3123,7 +3123,7 @@ local function buildBoothHopTab()
 
     -- Card 1: Auto Claim Booth & Listing Settings
     local boothCard = create("Frame", {
-        Size = UDim2.new(1, -6, 0, 140),
+        Size = UDim2.new(1, -6, 0, 118),
         BackgroundColor3 = THEME.BgCard,
         LayoutOrder = 1,
         Parent = bhScroll,
@@ -3270,7 +3270,7 @@ local function buildBoothHopTab()
 
     local hopNowBtn = create("TextButton", {
         Size = UDim2.fromOffset(140, 24),
-        Position = UDim2.fromOffset(10, 122),
+        Position = UDim2.fromOffset(10, 96),
         BackgroundColor3 = Color3.fromRGB(28, 44, 64),
         Font = Enum.Font.GothamBold,
         Text = "[*] Hop Server Now",
@@ -3586,17 +3586,6 @@ local function buildMiscTab()
         Parent = serverCard,
     })
 
-    create("TextLabel", {
-        Size = UDim2.new(1, -20, 0, 26),
-        Position = UDim2.fromOffset(10, 34),
-        BackgroundColor3 = THEME.BgInput,
-        Font = Enum.Font.GothamBold,
-        Text = "Anti-AFK: ALWAYS ON",
-        TextSize = 11,
-        TextColor3 = THEME.Green,
-        Parent = serverCard,
-    })
-
     -- Exact R-HUB Auto Hatch Anti-AFK mechanism
     LocalPlayer.Idled:Connect(function()
         if State.AntiAfk then
@@ -3610,7 +3599,7 @@ local function buildMiscTab()
 
     local rejoinNowBtn = create("TextButton", {
         Size = UDim2.new(0.48, -12, 0, 28),
-        Position = UDim2.fromOffset(10, 68),
+        Position = UDim2.fromOffset(10, 38),
         BackgroundColor3 = THEME.Accent,
         Font = Enum.Font.GothamBold,
         Text = "[*] Rejoin Server",
@@ -3630,20 +3619,9 @@ local function buildMiscTab()
         end)
     end)
 
-    create("TextLabel", {
-        Size = UDim2.new(0.48, -12, 0, 28),
-        Position = UDim2.new(0.5, 2, 0, 68),
-        BackgroundColor3 = THEME.BgInput,
-        Font = Enum.Font.GothamBold,
-        Text = "Auto-Rejoin: ALWAYS ON",
-        TextSize = 9,
-        TextColor3 = THEME.Green,
-        Parent = serverCard,
-    })
-
     local tpTradeWorldBtn = create("TextButton", {
         Size = UDim2.new(1, -20, 0, 26),
-        Position = UDim2.fromOffset(10, 104),
+        Position = UDim2.fromOffset(10, 74),
         BackgroundColor3 = Color3.fromRGB(26, 46, 32),
         Font = Enum.Font.GothamBold,
         Text = "* Teleport ke Trade World",
@@ -3663,7 +3641,7 @@ local function buildMiscTab()
 
     -- Card 2: Discord Webhook (Sold / Bought / Disconnect)
     local whCard = create("Frame", {
-        Size = UDim2.new(1, -6, 0, 154),
+        Size = UDim2.new(1, -6, 0, 124),
         BackgroundColor3 = THEME.BgCard,
         LayoutOrder = 2,
         Parent = miscScroll,
@@ -3685,7 +3663,7 @@ local function buildMiscTab()
 
     local whUrlBox = create("TextBox", {
         Size = UDim2.new(1, -20, 0, 26),
-        Position = UDim2.fromOffset(10, 32),
+        Position = UDim2.fromOffset(10, 34),
         BackgroundColor3 = THEME.BgInput,
         Font = Enum.Font.Gotham,
         PlaceholderText = "Paste Discord Webhook URL here...",
@@ -3704,20 +3682,9 @@ local function buildMiscTab()
         saveConfig()
     end)
 
-    create("TextLabel", {
-        Size = UDim2.new(0.48, -12, 0, 26),
-        Position = UDim2.fromOffset(10, 64),
-        BackgroundColor3 = THEME.BgInput,
-        Font = Enum.Font.GothamBold,
-        Text = "Webhook: ALWAYS ON",
-        TextSize = 10,
-        TextColor3 = THEME.Green,
-        Parent = whCard,
-    })
-
     local whTestBtn = create("TextButton", {
         Size = UDim2.new(0.48, -12, 0, 26),
-        Position = UDim2.new(0.5, 2, 0, 64),
+        Position = UDim2.new(0.5, 2, 0, 68),
         BackgroundColor3 = THEME.BgInput,
         Font = Enum.Font.GothamBold,
         Text = "[*] Test Webhook",
@@ -3748,18 +3715,6 @@ local function buildMiscTab()
             setStatus(ok and "Test webhook terkirim!" or ("Webhook gagal: " .. tostring(msg)))
         end)
     end)
-
-    create("TextLabel", {
-        Size = UDim2.new(1, -20, 0, 24),
-        Position = UDim2.fromOffset(10, 96),
-        BackgroundTransparency = 1,
-        Font = Enum.Font.GothamBold,
-        Text = "SOLD: ON     BOUGHT: ON     DISCONNECT: ON",
-        TextSize = 9,
-        TextColor3 = THEME.Green,
-        TextXAlignment = Enum.TextXAlignment.Center,
-        Parent = whCard,
-    })
 
     create("TextLabel", {
         Size = UDim2.new(1, -20, 0, 22),
